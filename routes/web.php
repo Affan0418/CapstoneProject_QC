@@ -24,12 +24,26 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('/dashboard', [RegionDashboardController::class, 'index'])->name('dashboard');
     });
 
-    Route::middleware('role:admin_branch')->prefix('branch')->name('branch.')->group(function () {
-        Route::get('/dashboard', [BranchDashboardController::class, 'index'])->name('dashboard');
-        Route::get('/customers/create', [BranchCustomerController::class, 'create'])->name('customers.create');
-        Route::post('/customers', [BranchCustomerController::class, 'store'])->name('customers.store');
-    });
+    Route::middleware(['auth', 'role:admin_branch'])
+        ->prefix('branch')
+        ->name('branch.')
+        ->group(function () {
+            Route::get('/dashboard', [BranchDashboardController::class, 'index'])
+                ->name('dashboard');
 
+            Route::get('/customers', [BranchCustomerController::class, 'index'])
+                ->name('customers.index');
+
+            Route::get('/customers/create', [BranchCustomerController::class, 'create'])
+                ->name('customers.create');
+
+            Route::post('/customers', [BranchCustomerController::class, 'store'])
+                ->name('customers.store');
+
+            Route::get('/customers/{customer}', [BranchCustomerController::class, 'show'])
+                ->name('customers.show');
+        });
+        
     Route::middleware('role:agency')->prefix('agency')->name('agency.')->group(function () {
         Route::get('/dashboard', [AgencyDashboardController::class, 'index'])->name('dashboard');
     });
