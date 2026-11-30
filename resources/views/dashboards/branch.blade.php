@@ -1,427 +1,317 @@
 @extends('layouts.branch')
-
 @section('title', 'Dashboard Branch')
 @section('breadcrumb', 'Dashboard')
-
 @section('content')
 @php
-$hasData = ($qcProgress['total'] ?? 0) > 0;
+    $total = (int) $qcProgress['total'];
+    $complete = (int) $qcProgress['complete'];
+    $inProgress = (int) $qcProgress['in_progress'];
+    $pending = (int) $qcProgress['belum_qc'];
+    $rate = max(0, min(100, (float) $qcProgress['rate']));
+    $inProgressRate = $total > 0 ? round(($inProgress / $total) * 100, 1) : 0;
+    $pendingRate = $total > 0 ? round(($pending / $total) * 100, 1) : 0;
+    $donutProcessed = min(100, $rate + $inProgressRate);
 
-$quickActions = [
-[
-'title' => 'Tambah Pelanggan',
-'description' => 'Input pelanggan baru secara manual.',
-'route' => 'branch.customers.create',
-'primary' => true,
-'icon' => 'customer',
-],
-[
-'title' => 'Import Excel',
-'description' => 'Unggah data pelanggan dari file Excel.',
-'route' => 'branch.customers.import',
-'primary' => false,
-'icon' => 'import',
-],
-[
-'title' => 'Export Excel',
-'description' => 'Unduh data sesuai kewenangan cabang.',
-'route' => 'branch.customers.export',
-'primary' => false,
-'icon' => 'export',
-],
-[
-'title' => 'Data Pelanggan',
-'description' => 'Cari dan kelola pelanggan cabang Anda.',
-'route' => 'branch.customers.index',
-'primary' => false,
-'icon' => 'table',
-],
-];
+    $hasCustomersIndex = \Illuminate\Support\Facades\Route::has('branch.customers.index');
+
+    $cards = [
+        [
+            'label' => 'Total Pelanggan',
+            'value' => $total,
+            'sub' => 'Seluruh pelanggan PS cabang',
+            'tone' => 'red',
+            'icon' => 'users',
+            'share' => $total > 0 ? 100 : 0,
+            'badge' => '100%',
+            'href' => $hasCustomersIndex ? route('branch.customers.index') : null,
+        ],
+        [
+            'label' => 'QC Selesai',
+            'value' => $complete,
+            'sub' => 'Pelanggan terverifikasi lengkap',
+            'tone' => 'green',
+            'icon' => 'check',
+            'share' => $rate,
+            'badge' => $rate . '%',
+            'href' => $hasCustomersIndex ? route('branch.customers.index', ['status' => 'complete']) : null,
+        ],
+        [
+            'label' => 'QC In Progress',
+            'value' => $inProgress,
+            'sub' => 'Dalam proses panggilan QC',
+            'tone' => 'amber',
+            'icon' => 'clock',
+            'share' => $inProgressRate,
+            'badge' => $inProgressRate . '%',
+            'href' => $hasCustomersIndex ? route('branch.customers.index', ['status' => 'progress']) : null,
+        ],
+        [
+            'label' => 'Belum QC',
+            'value' => $pending,
+            'sub' => 'Menunggu pemeriksaan awal',
+            'tone' => 'blue',
+            'icon' => 'phone',
+            'share' => $pendingRate,
+            'badge' => $pendingRate . '%',
+            'href' => $hasCustomersIndex ? route('branch.customers.index', ['status' => 'pending']) : null,
+        ],
+    ];
+
+    $actions = [
+        ['title' => 'Tambah Pelanggan', 'sub' => 'Input pelanggan PS baru secara manual', 'route' => 'branch.customers.create', 'icon' => 'plus', 'tone' => 'red'],
+        ['title' => 'Import Excel', 'sub' => 'Unggah massal dari template Excel', 'route' => 'branch.customers.import', 'icon' => 'file', 'tone' => 'green'],
+        ['title' => 'Export Excel', 'sub' => 'Unduh laporan pelanggan cabang', 'route' => 'branch.customers.export', 'icon' => 'file', 'tone' => 'amber'],
+        ['title' => 'Data Pelanggan', 'sub' => 'Kelola & telusuri seluruh pelanggan', 'route' => 'branch.customers.index', 'icon' => 'grid', 'tone' => 'blue'],
+    ];
+
+    $statusBreakdown = [
+        ['key' => 'complete', 'label' => 'QC Selesai', 'count' => $complete, 'rate' => $rate, 'tone' => 'green'],
+        ['key' => 'in_progress', 'label' => 'In Progress', 'count' => $inProgress, 'rate' => $inProgressRate, 'tone' => 'amber'],
+        ['key' => 'belum_qc', 'label' => 'Belum QC', 'count' => $pending, 'rate' => $pendingRate, 'tone' => 'red'],
+    ];
 @endphp
 
-{{-- HEADER --}}
-<section class="page-heading dashboard-welcome">
-    <div class="welcome-copy">
-        <span class="eyebrow">DASHBOARD BRANCH</span>
-
-        <h1>Selamat datang, {{ auth()->user()->name }}</h1>
-
-        <p class="muted">
-            Kelola pelanggan dan pantau progres QC cabang Anda.
-        </p>
+<section class="hero-banner dash-hero-refined">
+    <div class="hero-content">
+        <span class="hero-badge-row"><span class="live-dot" aria-hidden="true"></span>Monitoring QC • {{ $branchName }}</span>
+        <h1>Selamat Datang, {{ auth()->user()->name }}!</h1>
+        <p>Ringkasan pelanggan PS dan progres Quality Control <strong>{{ $branchName }}</strong>.</p>
+        <div class="dash-hero-meta" aria-label="Informasi cakupan cabang">
+            <span><strong>Cabang:</strong> {{ $branchName }}</span>
+            <span class="dash-meta-dot" aria-hidden="true">•</span>
+            <span><strong>Cakupan:</strong> Seluruh Pelanggan PS</span>
+            <span class="dash-meta-dot" aria-hidden="true">•</span>
+            <span><strong>Role:</strong> Monitoring Branch</span>
+        </div>
     </div>
-
-    <div class="branch-chip">
-        <span class="status-dot" aria-hidden="true"></span>
-        {{ $branchName ?? 'Cabang belum tersedia' }}
+    <div class="hero-actions-right">
+        <div class="hero-graphic-card" aria-hidden="true">
+            <span class="bar b1"></span>
+            <span class="bar b2"></span>
+            <span class="bar b3"></span>
+            <span class="shield-badge">✓</span>
+        </div>
     </div>
 </section>
 
-{{-- NOTIFIKASI --}}
-@if(session('success'))
-<div class="notice notice-info" role="status">
-    <span class="notice-title">Berhasil</span>
-    <span>{{ session('success') }}</span>
-</div>
-@endif
-
-@if(!$hasData)
-<div class="notice notice-info" role="status">
-    <span class="notice-title">Belum ada data pelanggan</span>
-    <span>
-        Silakan tambahkan data pelanggan melalui menu Tambah Pelanggan
-        untuk mulai memantau statistik QC cabang Anda.
-    </span>
-</div>
-@endif
-
-{{-- RINGKASAN KPI --}}
-<section aria-labelledby="summary-title">
-    <div class="section-heading">
-        <div>
-            <h2 id="summary-title">Ringkasan cabang</h2>
-
-            <p class="muted small">
-                Ringkasan monitoring pelanggan dan pemeriksaan QC.
-            </p>
-        </div>
-    </div>
-
-    <div class="kpi-grid">
-        @foreach(($metrics ?? []) as $metric)
-        <article class="kpi-card">
-            <div class="kpi-label">
-                <span
-                    class="metric-marker marker-{{ $metric['tone'] }}"
-                    aria-hidden="true"></span>
-
-                {{ $metric['label'] }}
+<section class="kpi-grid" aria-label="Ringkasan pelanggan dan QC">
+    @foreach($cards as $card)
+        @php
+            $share = max(0, min(100, (float) $card['share']));
+            $endY = round(22 - ($share / 100 * 17), 1);
+            $midY = round(22 - (($share * 0.55) / 100 * 17), 1);
+        @endphp
+        <article class="card kpi-card interactive-card tone-{{ $card['tone'] }} {{ $card['href'] ? 'kpi-card--clickable' : '' }}">
+            @if($card['href'])
+                <a href="{{ $card['href'] }}" class="kpi-card-link" aria-label="Lihat daftar {{ $card['label'] }}">
+            @endif
+            <div class="kpi-header kpi-header--spread">
+                <div class="kpi-header-left">
+                    <span class="kpi-icon icon-{{ $card['tone'] }}">
+                        <svg aria-hidden="true">
+                            <use href="#icon-{{ $card['icon'] }}"></use>
+                        </svg>
+                    </span>
+                    <h2 class="kpi-label">{{ $card['label'] }}</h2>
+                </div>
+                <span class="kpi-share-pill">{{ $card['badge'] }}</span>
             </div>
-
-            <div class="kpi-value">
-                {{ $metric['value'] ?? '—' }}
-            </div>
-
-            <p class="muted small">
-                {{ $metric['description'] }}
-            </p>
-
-            <span class="badge badge-neutral">
-                {{ $hasData ? 'Data terintegrasi' : 'Menunggu data pelanggan' }}
-            </span>
-        </article>
-        @endforeach
-    </div>
-</section>
-
-{{-- AKSI PELANGGAN --}}
-<section class="panel" aria-labelledby="actions-title">
-    <div class="panel-heading">
-        <div>
-            <h2 id="actions-title" class="dashboard-section-title">
-                <span
-                    class="dashboard-section-icon dashboard-section-icon--customers"
-                    aria-hidden="true">
-                    <svg
-                        width="18"
-                        height="18"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.7"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        focusable="false">
-                        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-                        <circle cx="9" cy="7" r="4" />
-                        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
-                        <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-                    </svg>
-                </span>
-
-                <span>Pengelolaan pelanggan</span>
-            </h2>
-
-            <p class="muted small">
-                Akses utama untuk pekerjaan administrasi cabang.
-            </p>
-        </div>
-    </div>
-
-    <div class="action-grid">
-        @foreach($quickActions as $action)
-        <article class="action-card qc-action-card">
-            <span
-                class="qc-action-icon {{ $action['primary'] ? 'qc-action-icon--primary' : '' }}"
-                aria-hidden="true">
-                <svg
-                    width="21"
-                    height="21"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.7"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    focusable="false">
-                    @switch($action['icon'])
-                    @case('customer')
-                    <circle cx="9" cy="7" r="4" />
-                    <path d="M2 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 5 2.7" />
-                    <path d="M19 14v8M15 18h8" />
-                    @break
-
-                    @case('import')
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                    <path d="M14 2v6h6M12 11v7m-3-3 3 3 3-3" />
-                    @break
-
-                    @case('export')
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                    <path d="M14 2v6h6M12 18v-7m-3 3 3-3 3 3" />
-                    @break
-
-                    @default
-                    <rect x="3" y="3" width="18" height="18" rx="3" />
-                    <path d="M3 9h18M9 9v12M3 15h18" />
-                    @endswitch
+            <div class="kpi-value">{{ number_format($card['value'], 0, ',', '.') }}</div>
+            <p class="kpi-sub">{{ $card['sub'] }}</p>
+            <div class="kpi-sparkline" aria-hidden="true">
+                <svg viewBox="0 0 300 28" preserveAspectRatio="none">
+                    <defs>
+                        <linearGradient id="grad-{{ $card['tone'] }}" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stop-color="currentColor" stop-opacity="0.22" />
+                            <stop offset="100%" stop-color="currentColor" stop-opacity="0.0" />
+                        </linearGradient>
+                    </defs>
+                    <path d="M0 24 Q 90 {{ $midY + 2 }}, 165 {{ $midY }} T 300 {{ $endY }} L 300 28 L 0 28 Z" fill="url(#grad-{{ $card['tone'] }})" />
+                    <path d="M0 24 Q 90 {{ $midY + 2 }}, 165 {{ $midY }} T 300 {{ $endY }}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
                 </svg>
-            </span>
-
-            <h3>{{ $action['title'] }}</h3>
-            <p class="muted small">
-                {{ $action['description'] }}
-            </p>
-
-            @if(\Illuminate\Support\Facades\Route::has($action['route']))
-            <a
-                href="{{ route($action['route']) }}"
-                class="btn {{ $action['primary'] ? 'btn-primary' : 'btn-outline' }}">
-                <span>Buka {{ $action['title'] }}</span>
-                <span class="qc-action-arrow" aria-hidden="true">→</span>
-            </a>
-            @else
-            <button
-                type="button"
-                class="btn btn-outline"
-                disabled>
-                Belum terhubung
-            </button>
+            </div>
+            @if($card['href'])
+                </a>
             @endif
         </article>
+    @endforeach
+</section>
+
+<div class="analytics-grid">
+    <section class="card section-card" aria-labelledby="agency-title">
+        <header class="card-header">
+            <div class="card-title-wrap">
+                <span class="title-accent" aria-hidden="true"></span>
+                <div>
+                    <h2 id="agency-title">Penyelesaian QC per Agency</h2>
+                    <p>Ringkasan performa Agency yang menangani pelanggan cabang</p>
+                </div>
+            </div>
+            @if($agencyStats->count() > 0)
+                <span class="badge badge-neutral">{{ $agencyStats->count() }} Agency</span>
+            @endif
+        </header>
+        <div class="progress-list">
+            @forelse($agencyStats as $agency)
+                @php
+                    $agencyRate = $agency->total_pelanggan > 0 ? round($agency->qc_complete / $agency->total_pelanggan * 100, 1) : 0;
+                    $rankNum = $loop->iteration;
+                    $rankClass = $rankNum <= 3 ? 'rank-' . $rankNum : 'rank-default';
+                @endphp
+                <div class="rank-progress-row">
+                    <span class="rank-badge {{ $rankClass }}" aria-hidden="true">{{ $rankNum }}</span>
+                    <div class="rank-progress-body">
+                        <div class="progress-meta">
+                            <span class="progress-name">{{ $agency->name }}</span>
+                            <span class="progress-stat">{{ $agencyRate }}% <small>({{ $agency->qc_complete }}/{{ $agency->total_pelanggan }})</small></span>
+                        </div>
+                        <progress class="native-progress" value="{{ max(0, min(100, $agencyRate)) }}" max="100" aria-label="Penyelesaian QC {{ $agency->name }}">{{ $agencyRate }}%</progress>
+                    </div>
+                </div>
+            @empty
+                <div class="empty-state">Belum ada Agency yang memiliki pelanggan di cabang ini.</div>
+            @endforelse
+        </div>
+    </section>
+
+    <section class="card section-card" aria-labelledby="progress-title">
+        <header class="card-header">
+            <div class="card-title-wrap">
+                <span class="title-accent" aria-hidden="true"></span>
+                <div>
+                    <h2 id="progress-title">Status Pemeriksaan QC</h2>
+                    <p>Arahkan kursor pada kategori untuk melihat detail dari {{ number_format($total, 0, ',', '.') }} pelanggan</p>
+                </div>
+            </div>
+        </header>
+        <div class="billing-interactive-layout" data-qc-donut-widget>
+            <div class="donut-wrapper" role="img" aria-label="QC selesai {{ $rate }} persen, {{ $complete }} dari {{ $total }} pelanggan">
+                @if($total === 0)
+                    <div class="donut-ring" style="background:#e2e8f0;"></div>
+                @else
+                    <div class="donut-ring" data-donut-ring style="--complete: {{ $rate }}%; --processed: {{ $donutProcessed }}%;"></div>
+                @endif
+                <div class="donut-center-label" aria-live="polite">
+                    <strong data-donut-value data-default-value="{{ $rate }}%">{{ $rate }}%</strong>
+                    <span data-donut-label data-default-label="QC Selesai">QC Selesai</span>
+                    <small data-donut-sub data-default-sub="{{ number_format($complete, 0, ',', '.') }}/{{ number_format($total, 0, ',', '.') }} data">{{ number_format($complete, 0, ',', '.') }}/{{ number_format($total, 0, ',', '.') }} data</small>
+                </div>
+            </div>
+            <div class="billing-legend-list">
+                @foreach($statusBreakdown as $status)
+                    <div class="billing-legend-item"
+                        tabindex="0"
+                        data-status-item
+                        data-rate="{{ $status['rate'] }}%"
+                        data-label="{{ $status['label'] }}"
+                        data-sub="{{ number_format($status['count'], 0, ',', '.') }} pelanggan">
+                        <div class="progress-meta">
+                            <span><i class="legend-dot dot-{{ $status['tone'] }}" aria-hidden="true"></i>{{ $status['label'] }}</span>
+                            <span class="progress-stat">{{ $status['rate'] }}% <small>({{ number_format($status['count'], 0, ',', '.') }})</small></span>
+                        </div>
+                        <progress class="native-progress progress-{{ $status['tone'] }}" value="{{ max(0, min(100, $status['rate'])) }}" max="100" aria-label="{{ $status['label'] }}">{{ $status['rate'] }}%</progress>
+                    </div>
+                @endforeach
+            </div>
+        </div>
+    </section>
+</div>
+
+<section class="card call-summary" aria-label="Ringkasan hasil panggilan">
+    @foreach($metrics as $metric)
+        @if(in_array($metric['label'], ['Connected', 'Not Connected', 'Penyelesaian QC'], true))
+            @php
+                $summaryTone = match($metric['label']) {
+                    'Connected' => 'green',
+                    'Not Connected' => 'red',
+                    default => 'blue',
+                };
+            @endphp
+            <div class="call-summary-item">
+                <div class="call-summary-info">
+                    <span class="call-dot dot-{{ $summaryTone }}" aria-hidden="true"></span>
+                    <div>
+                        <span>{{ $metric['label'] }}</span>
+                        <small>{{ $metric['description'] }}</small>
+                    </div>
+                </div>
+                <strong>{{ $metric['value'] }}</strong>
+            </div>
+        @endif
+    @endforeach
+</section>
+
+<section class="card section-card">
+    <header class="card-header">
+        <div class="card-title-wrap">
+            <span class="title-accent" aria-hidden="true"></span>
+            <div>
+                <h2>Pengelolaan Pelanggan</h2>
+                <p>Akses cepat administrasi data pelanggan cabang</p>
+            </div>
+        </div>
+    </header>
+    <div class="dash-quick-tiles">
+        @foreach($actions as $action)
+            @php $routeExists = \Illuminate\Support\Facades\Route::has($action['route']); @endphp
+            @if($routeExists)
+                <a href="{{ route($action['route']) }}" class="dash-quick-tile">
+                    <span class="kpi-icon icon-{{ $action['tone'] }}">
+                        <svg aria-hidden="true">
+                            <use href="#icon-{{ $action['icon'] }}"></use>
+                        </svg>
+                    </span>
+                    <div class="dash-quick-tile__body">
+                        <h3>{{ $action['title'] }}</h3>
+                        <p>{{ $action['sub'] }}</p>
+                    </div>
+                    <span class="dash-quick-tile__arrow" aria-hidden="true">→</span>
+                </a>
+            @else
+                <div class="dash-quick-tile is-disabled" aria-disabled="true">
+                    <span class="kpi-icon icon-{{ $action['tone'] }}">
+                        <svg aria-hidden="true">
+                            <use href="#icon-{{ $action['icon'] }}"></use>
+                        </svg>
+                    </span>
+                    <div class="dash-quick-tile__body">
+                        <h3>{{ $action['title'] }}</h3>
+                        <p>{{ $action['sub'] }}</p>
+                    </div>
+                    <span class="dash-quick-tile__soon">Segera</span>
+                </div>
+            @endif
         @endforeach
     </div>
 </section>
 
-{{-- PROGRES QC DAN MONITORING AGENCY --}}
-<div class="dashboard-columns">
-    <section class="panel" aria-labelledby="progress-title">
-        <div class="panel-heading">
+<section class="card table-card" aria-labelledby="customers-title">
+    <header class="card-header">
+        <div class="card-title-wrap">
+            <span class="title-accent" aria-hidden="true"></span>
             <div>
-                <h2 id="progress-title" class="dashboard-section-title">
-                    <span
-                        class="dashboard-section-icon dashboard-section-icon--qc"
-                        aria-hidden="true">
-                        <svg
-                            width="18"
-                            height="18"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="1.7"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            focusable="false">
-                            <rect x="8" y="2" width="8" height="4" rx="1.5" />
-                            <path d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2" />
-                            <path d="m8 14 3 3 5-6" />
-                        </svg>
-                    </span>
-
-                    <span>Progres pemeriksaan QC</span>
-                </h2>
-
-                <p class="muted small">
-                    Ringkasan penyelesaian pemeriksaan pelanggan.
-                </p>
+                <h2 id="customers-title">Pelanggan Terbaru</h2>
+                <p>Sepuluh pelanggan terbaru yang tersedia pada cabang</p>
             </div>
-
-            @if($hasData)
-            <span class="badge badge-neutral">
-                {{ $qcProgress['rate'] }}% Selesai
-            </span>
+        </div>
+        <div class="table-header-tools">
+            @if($recentCustomers->count() > 0)
+                <label class="table-search-box" aria-label="Cari pelanggan terbaru">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="7" />
+                        <path d="m20 20-3.5-3.5" />
+                    </svg>
+                    <input type="search" placeholder="Cari nama, ID, agency..." data-table-filter="recent-customers-table">
+                </label>
+            @endif
+            @if($hasCustomersIndex)
+                <a href="{{ route('branch.customers.index') }}" class="btn btn-sm btn-outline">Lihat Semua</a>
             @endif
         </div>
-
-        @if($hasData)
-        <div class="table-responsive">
-            <table>
-                <caption class="sr-only">
-                    Ringkasan progres pemeriksaan QC cabang.
-                </caption>
-
-                <tbody>
-                    <tr>
-                        <th scope="row">Tingkat penyelesaian QC</th>
-                        <td>
-                            <strong>
-                                {{ $qcProgress['complete'] }}
-                                / {{ $qcProgress['total'] }} Pelanggan
-                            </strong>
-                        </td>
-                    </tr>
-                    <tr>
-                        <th scope="row">QC Complete</th>
-                        <td>{{ $qcProgress['complete'] }}</td>
-                    </tr>
-                    <tr>
-                        <th scope="row">Sedang Diproses (In Progress)</th>
-                        <td>{{ $qcProgress['in_progress'] }}</td>
-                    </tr>
-                    <tr>
-                        <th scope="row">Belum QC</th>
-                        <td>{{ $qcProgress['belum_qc'] }}</td>
-                    </tr>
-                </tbody>
-            </table>
-        </div>
-        @else
-        <div class="empty-state">
-            <div class="empty-symbol" aria-hidden="true">QC</div>
-            <h3>Belum ada data pemeriksaan</h3>
-            <p>
-                Ringkasan pemeriksaan akan ditampilkan
-                setelah data pelanggan tersedia.
-            </p>
-        </div>
-        @endif
-    </section>
-
-    <section class="panel" aria-labelledby="agency-title">
-        <div class="panel-heading">
-            <div>
-                <h2 id="agency-title" class="dashboard-section-title">
-                    <span
-                        class="dashboard-section-icon dashboard-section-icon--agency"
-                        aria-hidden="true">
-                        <svg
-                            width="18"
-                            height="18"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="1.7"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            focusable="false">
-                            <rect x="9" y="3" width="6" height="5" rx="1.2" />
-                            <path d="M12 8v5M5 16v-3h14v3" />
-                            <rect x="2" y="16" width="6" height="5" rx="1.2" />
-                            <rect x="16" y="16" width="6" height="5" rx="1.2" />
-                        </svg>
-                    </span>
-
-                    <span>Monitoring Agency</span>
-                </h2>
-
-                <p class="muted small">
-                    Performa Agency yang menangani pelanggan cabang.
-                </p>
-            </div>
-        </div>
-
-        @if($agencyStats->isNotEmpty())
-        <div class="table-responsive">
-            <table>
-                <thead>
-                    <tr>
-                        <th scope="col">Nama Agency</th>
-                        <th scope="col">Pelanggan PS</th>
-                        <th scope="col">QC Complete</th>
-                        <th scope="col">Penyelesaian</th>
-                    </tr>
-                </thead>
-
-                <tbody>
-                    @foreach($agencyStats as $agency)
-                    @php
-                    $agencyRate = $agency->total_pelanggan > 0
-                    ? round(
-                    ($agency->qc_complete / $agency->total_pelanggan) * 100,
-                    1
-                    )
-                    : 0;
-                    @endphp
-
-                    <tr>
-                        <td><strong>{{ $agency->name }}</strong></td>
-                        <td>{{ $agency->total_pelanggan }}</td>
-                        <td>{{ $agency->qc_complete }}</td>
-                        <td>{{ $agencyRate }}%</td>
-                    </tr>
-                    @endforeach
-                </tbody>
-            </table>
-        </div>
-        @else
-        <div class="empty-state">
-            <div class="empty-symbol" aria-hidden="true">AG</div>
-            <h3>Monitoring Agency belum tersedia</h3>
-            <p>
-                Panel ini menunggu data ringkasan Agency dari backend.
-            </p>
-        </div>
-        @endif
-    </section>
-</div>
-
-{{-- PELANGGAN TERBARU --}}
-<section class="panel" aria-labelledby="customers-title">
-    <div class="panel-heading">
-        <div>
-            <h2 id="customers-title" class="dashboard-section-title">
-                <span
-                    class="dashboard-section-icon dashboard-section-icon--recent"
-                    aria-hidden="true">
-                    <svg
-                        width="18"
-                        height="18"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.7"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        focusable="false">
-                        <circle cx="9" cy="7" r="4" />
-                        <path d="M2 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 5 2.7" />
-                        <path d="M19 14v8M15 18h8" />
-                    </svg>
-                </span>
-
-                <span>Pelanggan terbaru</span>
-            </h2>
-
-            <p class="muted small">
-                Daftar pelanggan yang baru ditambahkan pada cabang Anda.
-            </p>
-        </div>
-
-        @if(\Illuminate\Support\Facades\Route::has('branch.customers.index'))
-        <a
-            href="{{ route('branch.customers.index') }}"
-            class="btn btn-outline">
-            Lihat seluruh pelanggan
-        </a>
-        @endif
-    </div>
-
+    </header>
     <div class="table-responsive">
-        <table>
-            <caption class="sr-only">
-                Daftar pelanggan terbaru pada cabang pengguna.
-            </caption>
-
+        <table class="data-table" id="recent-customers-table">
+            <caption class="sr-only">Pelanggan terbaru cabang</caption>
             <thead>
                 <tr>
                     <th scope="col">Pelanggan / Service ID</th>
@@ -429,173 +319,228 @@ $quickActions = [
                     <th scope="col">Agency</th>
                     <th scope="col">Sales</th>
                     <th scope="col">Status QC</th>
-                    <th scope="col">Aksi</th>
+                    <th scope="col" class="cust-th-center">Aksi</th>
                 </tr>
             </thead>
-
             <tbody>
                 @forelse($recentCustomers as $customer)
-                @php
-                $qcStatus = $customer->qcRecord?->qc_status;
-                $callStatus = $customer->qcRecord?->final_call_status;
-
-                if ($qcStatus === 'complete') {
-                $statusLabel = 'QC Complete';
-                } elseif ($callStatus && $callStatus !== 'belum_dihubungi') {
-                $statusLabel = 'In Progress';
-                } else {
-                $statusLabel = 'Belum QC';
-                }
-                @endphp
-
-                <tr>
-                    <td>
-                        <strong>{{ $customer->nama_pelanggan }}</strong><br>
-                        <span class="muted small">
-                            ID: {{ $customer->service_id }}
-                        </span>
-                    </td>
-
-                    <td>
-                        {{ $customer->tanggal_ps ? $customer->tanggal_ps->format('d M Y') : '—' }}
-                    </td>
-
-                    <td>{{ $customer->agency?->name ?? '—' }}</td>
-
-                    <td>
-                        @if($customer->nama_sf)
-                        {{ $customer->nama_sf }}
-                        <span class="muted small">
-                            ({{ $customer->kode_sf }})
-                        </span>
-                        @else
-                        {{ $customer->kode_sf ?? '—' }}
-                        @endif
-                    </td>
-
-                    <td>
-                        <span class="badge badge-neutral">
-                            {{ $statusLabel }}
-                        </span>
-                    </td>
-
-                    <td>
-                        @if(\Illuminate\Support\Facades\Route::has('branch.customers.show'))
-                        <a
-                            href="{{ route('branch.customers.show', $customer) }}"
-                            class="btn btn-outline">
-                            Detail
-                        </a>
-                        @else
-                        <span class="muted small">—</span>
-                        @endif
-                    </td>
-                </tr>
+                    @php
+                        $qcStatus = $customer->qcRecord?->qc_status;
+                        $callStatus = $customer->qcRecord?->final_call_status;
+                        if ($qcStatus === 'complete') {
+                            $statusLabel = 'QC Complete';
+                            $statusClass = 'badge-success';
+                        } elseif ($callStatus && $callStatus !== 'belum_dihubungi') {
+                            $statusLabel = 'In Progress';
+                            $statusClass = 'badge-warning';
+                        } else {
+                            $statusLabel = 'Belum QC';
+                            $statusClass = 'badge-neutral';
+                        }
+                    @endphp
+                    <tr data-filter-row>
+                        <td>
+                            <div class="customer-cell-inline">
+                                <strong>{{ $customer->nama_pelanggan }}</strong>
+                                <button
+                                    type="button"
+                                    class="sid-pill sid-pill--copyable"
+                                    data-copy-text="{{ $customer->service_id }}"
+                                    title="Klik untuk menyalin Service ID">
+                                    <span class="sid-pill-prefix">SID</span>
+                                    <span class="sid-pill-code" data-copy-feedback data-default-label="{{ $customer->service_id }}">{{ $customer->service_id }}</span>
+                                </button>
+                            </div>
+                        </td>
+                        <td>{{ $customer->tanggal_ps ? $customer->tanggal_ps->format('d M Y') : '—' }}</td>
+                        <td>{{ $customer->agency?->name ?? '—' }}</td>
+                        <td>
+                            @if($customer->nama_sf)
+                                {{ $customer->nama_sf }}
+                                <span class="cell-sub">{{ $customer->kode_sf }}</span>
+                            @else
+                                {{ $customer->kode_sf ?? '—' }}
+                            @endif
+                        </td>
+                        <td><span class="badge {{ $statusClass }}">{{ $statusLabel }}</span></td>
+                        <td class="cust-td-center">
+                            @if(\Illuminate\Support\Facades\Route::has('branch.customers.show'))
+                                <a href="{{ route('branch.customers.show', $customer) }}" class="btn btn-sm btn-outline cust-detail-btn">
+                                    <span>Detail</span>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <path d="m9 18 6-6-6-6" />
+                                    </svg>
+                                </a>
+                            @else
+                                <span class="muted">—</span>
+                            @endif
+                        </td>
+                    </tr>
                 @empty
-                <tr>
-                    <td colspan="6">
-                        <div class="empty-state compact">
-                            <h3>Belum ada data pelanggan</h3>
-                            <p>
-                                Data pelanggan akan ditampilkan
-                                setelah pelanggan ditambahkan.
-                            </p>
-                        </div>
-                    </td>
-                </tr>
+                    <tr>
+                        <td colspan="6" class="empty-cell">Belum ada data pelanggan pada cabang ini.</td>
+                    </tr>
                 @endforelse
+                @if($recentCustomers->count() > 0)
+                    <tr data-filter-empty hidden>
+                        <td colspan="6" class="empty-cell">Tidak ada pelanggan yang cocok dengan kata kunci pencarian.</td>
+                    </tr>
+                @endif
             </tbody>
         </table>
     </div>
 </section>
 
-{{-- PERFORMA SALES --}}
-<section class="panel" aria-labelledby="sales-title">
-    <div class="panel-heading">
-        <div>
-            <h2 id="sales-title" class="dashboard-section-title">
-                <span
-                    class="dashboard-section-icon dashboard-section-icon--sales"
-                    aria-hidden="true">
-                    <svg
-                        width="18"
-                        height="18"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.7"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        focusable="false">
-                        <path d="M3 3v18h18" />
-                        <path d="M8 17v-5M13 17V8M18 17V5" />
-                    </svg>
-                </span>
-
-                <span>Performa Sales</span>
-            </h2>
-
-            <p class="muted small">
-                Perbandingan progres QC berdasarkan Sales dalam cabang.
-            </p>
+<section class="card table-card" aria-labelledby="sales-title">
+    <header class="card-header">
+        <div class="card-title-wrap">
+            <span class="title-accent" aria-hidden="true"></span>
+            <div>
+                <h2 id="sales-title">Performa Sales</h2>
+                <p>Perbandingan penyelesaian QC berdasarkan Sales</p>
+            </div>
         </div>
-
-        <span class="badge badge-neutral">
-            {{ $salesPerformance->isNotEmpty()
-                    ? $salesPerformance->count() . ' Sales ditampilkan'
-                    : 'Belum ada data Sales' }}
-        </span>
-    </div>
-
+        <div class="table-header-tools">
+            @if($salesPerformance->count() > 0)
+                <label class="table-search-box" aria-label="Cari sales">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="7" />
+                        <path d="m20 20-3.5-3.5" />
+                    </svg>
+                    <input type="search" placeholder="Cari kode atau nama sales..." data-table-filter="sales-performance-table">
+                </label>
+            @endif
+            <span class="badge badge-neutral">{{ $salesPerformance->count() }} Sales</span>
+        </div>
+    </header>
     <div class="table-responsive">
-        <table>
-            <caption class="sr-only">
-                Ringkasan performa QC Sales pada cabang pengguna.
-            </caption>
-
+        <table class="data-table" id="sales-performance-table">
+            <caption class="sr-only">Performa QC Sales cabang</caption>
             <thead>
                 <tr>
+                    <th scope="col">Peringkat</th>
                     <th scope="col">Kode Sales</th>
                     <th scope="col">Nama Sales</th>
-                    <th scope="col">Pelanggan PS</th>
-                    <th scope="col">QC Complete</th>
-                    <th scope="col">Penyelesaian</th>
+                    <th scope="col" class="text-right">Pelanggan PS</th>
+                    <th scope="col" class="text-right">QC Complete</th>
+                    <th scope="col" class="text-right">Penyelesaian</th>
                 </tr>
             </thead>
-
             <tbody>
                 @forelse($salesPerformance as $sale)
-                @php
-                $salesRate = $sale->total_pelanggan > 0
-                ? round(
-                ($sale->qc_complete / $sale->total_pelanggan) * 100,
-                1
-                )
-                : 0;
-                @endphp
-
-                <tr>
-                    <td><strong>{{ $sale->kode_sf }}</strong></td>
-                    <td>{{ $sale->nama_sf }}</td>
-                    <td>{{ $sale->total_pelanggan }}</td>
-                    <td>{{ $sale->qc_complete }}</td>
-                    <td>{{ $salesRate }}%</td>
-                </tr>
+                    @php
+                        $salesRate = $sale->total_pelanggan > 0 ? round($sale->qc_complete / $sale->total_pelanggan * 100, 1) : 0;
+                        $rankNum = $loop->iteration;
+                        $rankClass = $rankNum <= 3 ? 'rank-' . $rankNum : 'rank-default';
+                    @endphp
+                    <tr data-filter-row>
+                        <td><span class="rank-badge {{ $rankClass }}">{{ $rankNum }}</span></td>
+                        <td><strong>{{ $sale->kode_sf }}</strong></td>
+                        <td>{{ $sale->nama_sf }}</td>
+                        <td class="text-right">{{ $sale->total_pelanggan }}</td>
+                        <td class="text-right">{{ $sale->qc_complete }}</td>
+                        <td class="text-right">
+                            <span class="inline-bar-cell">
+                                <progress class="native-progress mini-progress" value="{{ max(0, min(100, $salesRate)) }}" max="100" aria-label="Penyelesaian QC Sales {{ $sale->nama_sf }}">{{ $salesRate }}%</progress>
+                                <span>{{ $salesRate }}%</span>
+                            </span>
+                        </td>
+                    </tr>
                 @empty
-                <tr>
-                    <td colspan="5">
-                        <div class="empty-state compact">
-                            <h3>Belum ada data Sales untuk ditampilkan</h3>
-                            <p>
-                                Ringkasan akan ditampilkan setelah
-                                data pelanggan dengan informasi Sales tersedia.
-                            </p>
-                        </div>
-                    </td>
-                </tr>
+                    <tr>
+                        <td colspan="6" class="empty-cell">Belum ada data Sales untuk ditampilkan.</td>
+                    </tr>
                 @endforelse
+                @if($salesPerformance->count() > 0)
+                    <tr data-filter-empty hidden>
+                        <td colspan="6" class="empty-cell">Tidak ada data Sales yang cocok dengan kata kunci pencarian.</td>
+                    </tr>
+                @endif
             </tbody>
         </table>
     </div>
 </section>
 @endsection
+
+@push('scripts')
+<script>
+    (() => {
+        const donutWidget = document.querySelector('[data-qc-donut-widget]');
+        if (donutWidget) {
+            const valueEl = donutWidget.querySelector('[data-donut-value]');
+            const labelEl = donutWidget.querySelector('[data-donut-label]');
+            const subEl = donutWidget.querySelector('[data-donut-sub]');
+            const items = donutWidget.querySelectorAll('[data-status-item]');
+
+            const resetDonut = () => {
+                if (!valueEl || !labelEl || !subEl) return;
+                valueEl.textContent = valueEl.dataset.defaultValue || '';
+                labelEl.textContent = labelEl.dataset.defaultLabel || '';
+                subEl.textContent = subEl.dataset.defaultSub || '';
+                items.forEach((el) => el.classList.remove('is-focused'));
+            };
+
+            items.forEach((item) => {
+                const activate = () => {
+                    if (!valueEl || !labelEl || !subEl) return;
+                    items.forEach((el) => el.classList.remove('is-focused'));
+                    item.classList.add('is-focused');
+                    valueEl.textContent = item.dataset.rate || '';
+                    labelEl.textContent = item.dataset.label || '';
+                    subEl.textContent = item.dataset.sub || '';
+                };
+
+                item.addEventListener('mouseenter', activate);
+                item.addEventListener('focus', activate);
+                item.addEventListener('mouseleave', resetDonut);
+                item.addEventListener('blur', resetDonut);
+            });
+        }
+
+        document.querySelectorAll('[data-table-filter]').forEach((input) => {
+            const tableId = input.dataset.tableFilter;
+            const table = document.getElementById(tableId);
+            if (!table) return;
+
+            const rows = Array.from(table.querySelectorAll('tbody tr[data-filter-row]'));
+            const emptyRow = table.querySelector('tbody tr[data-filter-empty]');
+
+            input.addEventListener('input', () => {
+                const keyword = input.value.trim().toLowerCase();
+                let visibleCount = 0;
+
+                rows.forEach((row) => {
+                    const match = row.textContent.toLowerCase().includes(keyword);
+                    row.hidden = !match;
+                    if (match) visibleCount++;
+                });
+
+                if (emptyRow) {
+                    emptyRow.hidden = visibleCount !== 0;
+                }
+            });
+        });
+
+        document.querySelectorAll('[data-copy-text]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const text = btn.dataset.copyText || '';
+                const feedback = btn.querySelector('[data-copy-feedback]');
+                if (!text) return;
+
+                try {
+                    await navigator.clipboard.writeText(text);
+                    if (feedback) {
+                        const prev = feedback.dataset.defaultLabel || feedback.textContent;
+                        feedback.textContent = 'Tersalin!';
+                        btn.classList.add('is-copied');
+                        setTimeout(() => {
+                            feedback.textContent = prev;
+                            btn.classList.remove('is-copied');
+                        }, 1400);
+                    }
+                } catch (_) {}
+            });
+        });
+    })();
+</script>
+@endpush
