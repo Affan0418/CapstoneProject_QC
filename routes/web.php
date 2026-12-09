@@ -5,6 +5,7 @@ use App\Http\Controllers\RegionDashboardController;
 use App\Http\Controllers\BranchDashboardController;
 use App\Http\Controllers\AgencyDashboardController;
 use App\Http\Controllers\BranchCustomerController;
+use App\Http\Controllers\BranchCustomerExcelController;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\RegionAgencyController;
@@ -45,12 +46,24 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::post('/customers', [BranchCustomerController::class, 'store'])
                 ->name('customers.store');
 
+            // Import & Export Excel
+            Route::get('/customers/import', [BranchCustomerExcelController::class, 'importForm'])
+                ->name('customers.import');
+
+            Route::post('/customers/import', [BranchCustomerExcelController::class, 'import'])
+                ->name('customers.import.store');
+
+            Route::get('/customers/template', [BranchCustomerExcelController::class, 'downloadTemplate'])
+                ->name('customers.template');
+
+            Route::get('/customers/export', [BranchCustomerExcelController::class, 'export'])
+                ->name('customers.export');
+
             Route::get('/customers/{customer}', [BranchCustomerController::class, 'show'])
                 ->name('customers.show');
         });
         
     Route::middleware('role:agency')->prefix('agency')->name('agency.')->group(function () {
         Route::get('/dashboard', [AgencyDashboardController::class, 'index'])->name('dashboard');
-        
     });
 });
