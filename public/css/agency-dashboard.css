@@ -5032,3 +5032,747 @@ a.btn-secondary {
         width: 100%;
     }
 }
+
+/* =========================================================
+   CHECKLIST QC INTERACTIVE UI (CALENDAR, DROPDOWN, LOCKED TEXTAREA)
+   ========================================================= */
+
+.qc-top-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-bottom: 24px;
+}
+
+.qc-breadcrumb-back {
+    margin-bottom: 8px;
+}
+
+.back-link-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #64748b;
+    text-decoration: none;
+    transition: color 0.14s ease;
+}
+
+.back-link-pill:hover {
+    color: #e11d2e;
+}
+
+.back-link-pill svg {
+    width: 15px;
+    height: 15px;
+}
+
+.qc-section-pills {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    background: #ffffff;
+    padding: 5px;
+    border-radius: 12px;
+    border: 1px solid #e2e8f0;
+}
+
+.sec-jump-pill {
+    padding: 6px 12px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #64748b;
+    text-decoration: none;
+    transition: all 0.14s ease;
+}
+
+.sec-jump-pill:hover,
+.sec-jump-pill.is-active {
+    background: #fff1f2;
+    color: #e11d2e;
+}
+
+/* Sticky Aside Profil Pelanggan */
+.qc-sticky-aside {
+    position: sticky;
+    top: 24px;
+}
+
+.profile-top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.profile-top-row .profile-card-badge {
+    margin-bottom: 0;
+}
+
+.qc-status-chip {
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: #dbeafe;
+    color: #1d4ed8;
+    font-size: 11px;
+    font-weight: 800;
+}
+
+.profile-phone-box {
+    margin: 12px 0 16px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: #fff1f2;
+    border: 1px solid #fecdd3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.profile-phone-box small {
+    display: block;
+    font-size: 11px;
+    font-weight: 700;
+    color: #be123c;
+}
+
+.profile-phone-box strong {
+    font-size: 15px;
+    font-weight: 800;
+    color: #881337;
+}
+
+.phone-quick-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.icon-action-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    border: 1px solid #fecdd3;
+    background: #ffffff;
+    color: #be123c;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    text-decoration: none;
+    transition: all 0.14s ease;
+}
+
+.icon-action-btn svg {
+    width: 15px;
+    height: 15px;
+}
+
+.icon-action-btn:hover {
+    background: #e11d2e;
+    border-color: #e11d2e;
+    color: #ffffff;
+}
+
+.icon-action-btn.is-copied,
+.icon-action-btn.is-wa:hover {
+    background: #16a34a;
+    border-color: #16a34a;
+    color: #ffffff;
+}
+
+.qc-completion-box {
+    padding: 12px 14px;
+    border-radius: 11px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    margin-bottom: 16px;
+}
+
+.qc-completion-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 700;
+    color: #475569;
+    margin-bottom: 7px;
+}
+
+.qc-completion-head strong {
+    color: #e11d2e;
+    font-weight: 800;
+}
+
+.qc-completion-track {
+    height: 7px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    overflow: hidden;
+}
+
+.qc-completion-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #e11d2e 0%, #16a34a 100%);
+    transition: width 0.22s ease;
+}
+
+.price-pill {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: #f1f5f9;
+    color: #0f172a;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+/* Header Seksi dengan Badge Nomor */
+.sec-card-header {
+    display: flex;
+    align-items: flex-start;
+    gap: 13px;
+    padding-bottom: 16px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid #f1f5f9;
+}
+
+.sec-number-badge {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    background: #fff1f2;
+    border: 1px solid #fecdd3;
+    color: #e11d2e;
+    font-size: 12.5px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.sec-card-header .form-section-title {
+    margin: 0;
+    padding: 0;
+    border: none;
+}
+
+.sec-card-sub {
+    margin: 3px 0 0;
+    font-size: 12.5px;
+    color: #64748b;
+}
+
+.req {
+    color: #e11d2e;
+}
+
+.mt-16 {
+    margin-top: 16px;
+}
+.mt-20 {
+    margin-top: 20px;
+}
+
+/* Input dengan Tag Otomatis */
+.input-with-badge {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.input-with-badge .form-control {
+    background: #f8fafc;
+    font-weight: 700;
+    color: #334155;
+    padding-right: 78px;
+}
+
+.input-inline-tag {
+    position: absolute;
+    right: 10px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: #e2e8f0;
+    color: #475569;
+    font-size: 10.5px;
+    font-weight: 700;
+}
+
+/* Custom CSS Calendar Popover */
+.qc-cal-wrap {
+    position: relative;
+}
+
+.qc-cal-trigger {
+    width: 100%;
+    height: 41px;
+    min-width: 0;
+    border-radius: 10px;
+    border-color: #cbd5e1;
+}
+
+.qc-cal-popover {
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 0;
+    z-index: 65;
+    width: 296px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 18px;
+    padding: 16px 18px;
+    box-shadow: 0 20px 44px rgba(15, 23, 42, 0.14);
+}
+
+.qc-cal-popover[hidden] {
+    display: none;
+}
+
+.qc-cal-weekdays {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    text-align: center;
+    font-size: 11px;
+    font-weight: 700;
+    color: #94a3b8;
+    margin-bottom: 6px;
+}
+
+.qc-cal-days-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 4px;
+}
+
+.qc-cal-day {
+    height: 34px;
+    border-radius: 9px;
+    border: 1.5px solid transparent;
+    background: transparent;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #1e293b;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.13s ease;
+}
+
+.qc-cal-day.is-empty {
+    pointer-events: none;
+}
+
+.qc-cal-day:hover {
+    background: #fff1f2;
+    color: #e11d2e;
+}
+
+.qc-cal-day.is-today {
+    border-color: #fecdd3;
+    color: #e11d2e;
+    font-weight: 800;
+}
+
+.qc-cal-day.is-selected {
+    background: #e11d2e;
+    border-color: #e11d2e;
+    color: #ffffff;
+    font-weight: 700;
+}
+
+.qc-cal-week-hint {
+    font-size: 12px;
+    font-weight: 700;
+    color: #64748b;
+}
+
+/* Custom Styled Select Dropdown */
+.custom-select-wrap {
+    position: relative;
+}
+
+.cs-trigger {
+    width: 100%;
+    height: 41px;
+    padding: 0 12px;
+    border-radius: 10px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #0f172a;
+    cursor: pointer;
+    text-align: left;
+    transition:
+        border-color 0.15s ease,
+        box-shadow 0.15s ease;
+}
+
+.cs-trigger:hover {
+    border-color: #94a3b8;
+}
+
+.cs-trigger[aria-expanded="true"],
+.cs-trigger:focus {
+    outline: none;
+    border-color: #e11d2e;
+    box-shadow: 0 0 0 3px rgba(225, 29, 46, 0.11);
+}
+
+.cs-trigger-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    overflow: hidden;
+}
+
+.cs-trigger-left .cs-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cs-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #16a34a;
+    flex-shrink: 0;
+}
+
+.cs-chevron {
+    width: 16px;
+    height: 16px;
+    color: #64748b;
+    flex-shrink: 0;
+    transition: transform 0.16s ease;
+}
+
+.cs-trigger[aria-expanded="true"] .cs-chevron {
+    transform: rotate(180deg);
+    color: #e11d2e;
+}
+
+.cs-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    z-index: 60;
+    list-style: none;
+    margin: 0;
+    padding: 6px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 13px;
+    box-shadow: 0 16px 36px rgba(15, 23, 42, 0.12);
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+.cs-menu[hidden] {
+    display: none;
+}
+
+.cs-option {
+    padding: 9px 11px;
+    border-radius: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #334155;
+    cursor: pointer;
+    transition:
+        background-color 0.12s ease,
+        color 0.12s ease;
+}
+
+.cs-option:hover {
+    background: #f8fafc;
+    color: #0f172a;
+}
+
+.cs-option.is-selected {
+    background: #fff1f2;
+    color: #be123c;
+    font-weight: 700;
+}
+
+.cs-opt-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.cs-check {
+    width: 14px;
+    height: 14px;
+    color: #e11d2e;
+    opacity: 0;
+    flex-shrink: 0;
+}
+
+.cs-option.is-selected .cs-check {
+    opacity: 1;
+}
+
+/* Smart Banner Jika Panggilan Tidak Tersambung */
+.smart-unconnected-banner {
+    margin-top: 16px;
+    padding: 13px 16px;
+    border-radius: 12px;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.smart-unconnected-banner[hidden] {
+    display: none;
+}
+
+.smart-unconnected-banner strong {
+    display: block;
+    font-size: 13px;
+    color: #92400e;
+}
+
+.smart-unconnected-banner p {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: #b45309;
+}
+
+/* Matrix Pertanyaan & Pill Radio Interaktif */
+.checklist-matrix {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.matrix-row {
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 14px;
+    transition:
+        border-color 0.14s ease,
+        background-color 0.14s ease;
+}
+
+.matrix-row:hover {
+    background: #ffffff;
+    border-color: #cbd5e1;
+}
+
+.matrix-question {
+    max-width: 440px;
+}
+
+.matrix-question strong {
+    display: block;
+    font-size: 13px;
+    font-weight: 700;
+    color: #0f172a;
+}
+
+.matrix-question span {
+    display: block;
+    font-size: 12px;
+    color: #64748b;
+    margin-top: 2px;
+}
+
+.pill-radio-group {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.pill-radio {
+    position: relative;
+    cursor: pointer;
+}
+
+.pill-radio input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.pill-radio span {
+    display: inline-flex;
+    align-items: center;
+    padding: 7px 13px;
+    border-radius: 9px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
+    color: #475569;
+    transition: all 0.14s ease;
+}
+
+.pill-radio:hover span {
+    border-color: #94a3b8;
+}
+
+.pill-radio.tone-green input:checked + span {
+    background: #dcfce7;
+    border-color: #16a34a;
+    color: #15803d;
+}
+
+.pill-radio.tone-red input:checked + span {
+    background: #fee2e2;
+    border-color: #e11d2e;
+    color: #b91c1c;
+}
+
+.pill-radio.tone-amber input:checked + span {
+    background: #fef3c7;
+    border-color: #d97706;
+    color: #b45309;
+}
+
+.pill-radio.tone-blue input:checked + span {
+    background: #dbeafe;
+    border-color: #2563eb;
+    color: #1d4ed8;
+}
+
+.pill-radio.tone-neutral input:checked + span {
+    background: #e2e8f0;
+    border-color: #64748b;
+    color: #1e293b;
+}
+
+/* Radio Card Highlight */
+.radio-card.tone-green:has(input:checked) {
+    background: #f0fdf4;
+    border-color: #16a34a;
+}
+
+.radio-card.tone-amber:has(input:checked) {
+    background: #fffbeb;
+    border-color: #d97706;
+}
+
+.radio-card.tone-blue:has(input:checked) {
+    background: #eff6ff;
+    border-color: #2563eb;
+}
+
+.radio-card.tone-neutral:has(input:checked) {
+    background: #f8fafc;
+    border-color: #64748b;
+}
+
+/* Textarea Terkunci (Tidak Bisa Ditarik) + Template Catatan Cepat */
+.textarea-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.char-counter {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #94a3b8;
+}
+
+.quick-notes-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-bottom: 4px;
+}
+
+.quick-note-chip {
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px dashed #cbd5e1;
+    background: #f8fafc;
+    color: #475569;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.14s ease;
+}
+
+.quick-note-chip:hover {
+    border-style: solid;
+    border-color: #fecdd3;
+    background: #fff1f2;
+    color: #be123c;
+}
+
+.form-textarea-fixed {
+    resize: none !important;
+    height: 112px;
+    line-height: 1.55;
+    font-family: inherit;
+}
+
+.form-textarea-fixed:focus {
+    outline: none;
+    border-color: #e11d2e;
+    box-shadow: 0 0 0 3px rgba(225, 29, 46, 0.11);
+}
+
+.btn-submit-qc {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 20px;
+    box-shadow: 0 4px 12px rgba(225, 29, 46, 0.22);
+    transition:
+        background-color 0.15s ease,
+        transform 0.15s ease;
+}
+
+.btn-submit-qc svg {
+    width: 16px;
+    height: 16px;
+}
+
+.btn-submit-qc:hover {
+    background: #be123c;
+    transform: translateY(-1px);
+}
+
+@media (max-width: 1100px) {
+    .qc-sticky-aside {
+        position: static;
+    }
+}

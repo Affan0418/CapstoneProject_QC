@@ -64,14 +64,12 @@ Route::middleware(['auth', 'active'])->group(function () {
                 ->name('customers.show');
         });
 
-    Route::middleware(['auth', 'role:agency'])
-        ->prefix('agency')
-        ->name('agency.')
-        ->group(function () {
-            Route::get('/dashboard', [AgencyDashboardController::class, 'index'])->name('dashboard');
+    // Gabungkan ke dalam grup middleware & prefix agency yang sudah ada di routes/web.php
+    Route::middleware(['auth'])->prefix('agency')->name('agency.')->group(function () {
+        Route::get('/dashboard', [AgencyDashboardController::class, 'index'])->name('dashboard');
 
-            Route::get('/customers', [AgencyCustomerController::class, 'index'])->name('customers.index');
-            Route::get('/customers/{customer}/qc', [AgencyCustomerController::class, 'editQc'])->name('customers.qc.edit');
-            Route::post('/customers/{customer}/qc', [AgencyCustomerController::class, 'storeQc'])->name('customers.qc.store');
-        });
+        Route::get('/customers', [AgencyCustomerController::class, 'index'])->name('customers.index');
+        Route::get('/customers/{customer}/qc', [AgencyCustomerController::class, 'editQc'])->name('customers.qc.edit');
+        Route::match(['put', 'patch'], '/customers/{customer}/qc', [AgencyCustomerController::class, 'updateQc'])->name('customers.qc.update');
+    });
 });
