@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\RegionAgencyController;
 use App\Http\Controllers\RegionReportController;
 use Illuminate\Http\Request;
+use App\Http\Controllers\AgencyCustomerController;
 
 Route::get('/', fn() => redirect()->route('login'));
 
@@ -48,9 +49,15 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::get('/customers/{customer}', [BranchCustomerController::class, 'show'])
                 ->name('customers.show');
         });
-        
-    Route::middleware('role:agency')->prefix('agency')->name('agency.')->group(function () {
-        Route::get('/dashboard', [AgencyDashboardController::class, 'index'])->name('dashboard');
-        
-    });
+
+    Route::middleware(['auth', 'role:agency'])
+        ->prefix('agency')
+        ->name('agency.')
+        ->group(function () {
+            Route::get('/dashboard', [AgencyDashboardController::class, 'index'])->name('dashboard');
+
+            Route::get('/customers', [AgencyCustomerController::class, 'index'])->name('customers.index');
+            Route::get('/customers/{customer}/qc', [AgencyCustomerController::class, 'editQc'])->name('customers.qc.edit');
+            Route::post('/customers/{customer}/qc', [AgencyCustomerController::class, 'storeQc'])->name('customers.qc.store');
+        });
 });
