@@ -106,7 +106,7 @@ class BranchCustomerController extends Controller
 
         $branchName = $user->branch?->name ?? 'Branch';
 
-        return view('customers.index', compact(
+        return view('branch.customers.index', compact(
             'customers',
             'agencies',
             'summary',
@@ -171,7 +171,7 @@ class BranchCustomerController extends Controller
             ->orderBy('name')
             ->get(['id', 'name']);
 
-        return view('customers.create', compact('agencies'));
+        return view('branch.customers.create', compact('agencies'));
     }
 
     public function show(Request $request, Customer $customer): View
@@ -185,6 +185,6 @@ class BranchCustomerController extends Controller
 
         $customer->load(['branch:id,name', 'agency:id,name', 'qcRecord']);
 
-        return view('customers.show', compact('customer'));
+        return view('branch.customers.show', compact('customer'));
     }
 }

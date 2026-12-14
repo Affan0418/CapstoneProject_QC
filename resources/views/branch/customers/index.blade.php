@@ -1,4 +1,4 @@
-@extends('layouts.branch')
+@extends('layouts.workspace')
 
 @section('title', 'Data Pelanggan')
 @section('breadcrumb', 'Data Pelanggan')

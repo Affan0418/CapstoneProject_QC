@@ -44,7 +44,7 @@ class BranchCustomerExcelController extends Controller
 
     public function importForm(): View
     {
-        return view('customers.import', [
+        return view('branch.customers.import', [
             'headers' => self::HEADERS,
         ]);
     }

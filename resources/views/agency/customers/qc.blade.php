@@ -1,1133 +1,696 @@
-@extends('layouts.agency')
+@extends('layouts.workspace')
 
-@section('title', 'Checklist QC — ' . ($customer->nama_pelanggan ?? 'Pelanggan'))
+@section('title', 'Input Checklist QC — QC Monitoring')
 @section('breadcrumb', 'Input Checklist QC')
 
 @section('content')
 @php
-$qc = $qcRecord ?? (object) [];
-$defaultDate = old('tanggal_qc', !empty($qc->tanggal_qc) ? \Carbon\Carbon::parse($qc->tanggal_qc)->format('Y-m-d') : now()->format('Y-m-d'));
-$defaultWeek = old('week_qc', $qc->week_qc ?? ('Week ' . ceil(\Carbon\Carbon::parse($defaultDate)->day / 7)));
+use Illuminate\Support\Facades\Route;
 
-$rawPhone = preg_replace('/[^0-9]/', '', $customer->no_hp_utama ?? '');
-$waPhone = str_starts_with($rawPhone, '0') ? '62' . substr($rawPhone, 1) : $rawPhone;
+$user = auth()->user();
+$agencyName = data_get($user, 'agency.name') ?? session('agency_name') ?? 'Agency Aktif';
 
-$hargaFormatted = isset($customer->harga_paket) && $customer->harga_paket !== null
-? 'Rp ' . number_format((float) $customer->harga_paket, 0, ',', '.')
-: '-';
-$psFormatted = !empty($customer->tanggal_ps)
-? \Carbon\Carbon::parse($customer->tanggal_ps)->format('d M Y')
-: '-';
+$cust = $customer ?? $record ?? $data ?? (object) [];
+$log = $qcLog ?? $latestLog ?? data_get($cust, 'latestQcLog') ?? (object) [];
 
-// Opsi Custom Dropdown
-$qcStatusOptions = [
-['value' => 'Belum QC', 'label' => 'Belum QC', 'dot' => '#f59e0b'],
-['value' => 'In Progress', 'label' => 'In Progress (Follow Up)', 'dot' => '#2563eb'],
-['value' => 'Sudah QC', 'label' => 'Sudah QC (Selesai)', 'dot' => '#16a34a'],
-];
+$cId = data_get($cust, 'id');
+$cName = data_get($cust, 'nama_pelanggan') ?? data_get($cust, 'customer_name') ?? data_get($cust, 'name', '-');
+$cPhone = data_get($cust, 'no_hp_utama') ?? data_get($cust, 'no_hp') ?? data_get($cust, 'phone') ?? data_get($cust, 'msisdn', '');
+$cPhone2 = old('no_hp_alternatif', data_get($cust, 'no_hp_alternatif') ?? data_get($cust, 'no_hp_cadangan', ''));
+$cSid = data_get($cust, 'service_id') ?? data_get($cust, 'inet') ?? data_get($cust, 'sid', '-');
+$cPaket = data_get($cust, 'paket') ?? data_get($cust, 'nama_paket') ?? data_get($cust, 'package_name', '-');
+$cTarif = data_get($cust, 'tarif') ?? data_get($cust, 'harga_paket') ?? data_get($cust, 'biaya_bulanan');
+$cPsDate = data_get($cust, 'tanggal_ps') ?? data_get($cust, 'ps_date');
+$cAlamat = data_get($cust, 'alamat_pemasangan') ?? data_get($cust, 'alamat') ?? data_get($cust, 'address', '-');
 
-$attemptOptions = [
-['value' => 'Attempt 1', 'label' => 'Attempt 1 — Panggilan Pertama', 'dot' => '#2563eb'],
-['value' => 'Attempt 2', 'label' => 'Attempt 2 — Panggilan Kedua', 'dot' => '#f59e0b'],
-['value' => 'Attempt 3', 'label' => 'Attempt 3 — Panggilan Ketiga', 'dot' => '#ea580c'],
-['value' => '> 3 Attempt', 'label' => '> 3 Attempt — Upaya Lanjutan', 'dot' => '#e11d2e'],
-];
+// 1. tanggal_qc
+$rawQcDate = old('tanggal_qc', old('qc_date', data_get($cust, 'tanggal_qc') ?? data_get($cust, 'qc_date') ?? data_get($log, 'tanggal_qc') ?? data_get($log, 'qc_date') ?? now()->format('Y-m-d')));
+try {
+$qcDateVal = $rawQcDate ? \Carbon\Carbon::parse($rawQcDate)->format('Y-m-d') : now()->format('Y-m-d');
+$calcWeek = 'Week ' . (int) ceil(\Carbon\Carbon::parse($qcDateVal)->day / 7);
+} catch (\Throwable $e) {
+$qcDateVal = now()->format('Y-m-d');
+$calcWeek = 'Week ' . (int) ceil(now()->day / 7);
+}
 
-$callStatusOptions = [
-['value' => 'Tersambung', 'label' => 'Tersambung (Berhasil Terhubung)', 'dot' => '#16a34a'],
-['value' => 'Tidak Diangkat', 'label' => 'Tidak Diangkat / Nada Dering', 'dot' => '#f59e0b'],
-['value' => 'Nomor Tidak Aktif', 'label' => 'Nomor Tidak Aktif / Di Luar Jangkauan', 'dot' => '#e11d2e'],
-['value' => 'Diangkat Orang Lain', 'label' => 'Diangkat Orang Lain / Bukan Ybs', 'dot' => '#2563eb'],
-['value' => 'Salah Sambung', 'label' => 'Salah Sambung / Nomor Tidak Terdaftar', 'dot' => '#64748b'],
-];
+$weekQcVal = old('week_qc', data_get($cust, 'week_qc') ?? data_get($log, 'week_qc') ?? $calcWeek);
+$callTimeVal = old('jam_panggilan', old('call_time', data_get($cust, 'jam_panggilan') ?? data_get($cust, 'call_time') ?? data_get($log, 'call_time') ?? now()->format('H:i')));
+$attemptVal = (string) old('percobaan_ke', old('call_attempt', data_get($cust, 'percobaan_ke') ?? data_get($cust, 'call_attempt') ?? data_get($log, 'call_attempt') ?? '1'));
 
-$penerimaOptions = [
-['value' => 'Pelanggan Langsung', 'label' => 'Pelanggan Langsung (Sesuai Nama PS)', 'dot' => '#16a34a'],
-['value' => 'Keluarga / Pasangan', 'label' => 'Keluarga / Pasangan Serumah', 'dot' => '#2563eb'],
-['value' => 'Orang Lain', 'label' => 'Orang Lain / Penghuni Rumah', 'dot' => '#f59e0b'],
-['value' => 'Tidak Ada', 'label' => 'Tidak Ada (Panggilan Tidak Tersambung)', 'dot' => '#94a3b8'],
-];
+// Status QC
+$rawQcStatus = strtolower((string) old('qc_status', old('status_qc', data_get($cust, 'qc_status') ?? data_get($cust, 'status_qc') ?? 'belum_qc')));
+if (str_contains($rawQcStatus, 'complete') || str_contains($rawQcStatus, 'selesai') || $rawQcStatus === 'sudah_qc') {
+$qcStatusVal = 'complete';
+$statusLabel = 'Sudah QC';
+$statusBadge = 'badge-success';
+} elseif (str_contains($rawQcStatus, 'progress')) {
+$qcStatusVal = 'in_progress';
+$statusLabel = 'In Progress';
+$statusBadge = 'badge-warning';
+} else {
+$qcStatusVal = 'belum_qc';
+$statusLabel = 'Belum QC';
+$statusBadge = 'badge-neutral';
+}
 
-$kendalaOptions = [
-['value' => 'Tidak Ada Kendala', 'label' => 'Tidak Ada Kendala (Layanan Normal)', 'dot' => '#16a34a'],
-['value' => 'Internet Lambat', 'label' => 'Koneksi Internet Lambat / Putus-putus', 'dot' => '#f59e0b'],
-['value' => 'Modem / Perangkat', 'label' => 'Kendala Perangkat ONT / Wi-Fi', 'dot' => '#ea580c'],
-['value' => 'Administrasi / Tagihan', 'label' => 'Selisih Info Paket / Harga dari SF', 'dot' => '#e11d2e'],
-['value' => 'Lainnya', 'label' => 'Kendala Lainnya', 'dot' => '#64748b'],
-];
+// 2. final_call_status
+$rawCallStatus = strtolower((string) old('final_call_status', old('call_status', data_get($cust, 'final_call_status') ?? data_get($cust, 'call_status') ?? data_get($log, 'final_call_status') ?? data_get($log, 'call_status') ?? 'connected')));
+$callStatusVal = (str_contains($rawCallStatus, 'not') || str_contains($rawCallStatus, 'tidak')) ? 'not_connected' : 'connected';
 
-$closeCallOptions = [
-['value' => 'Valid & Paham', 'label' => 'Valid & Paham Billing (Selesai)', 'dot' => '#16a34a'],
-['value' => 'Valid - Perlu Follow Up', 'label' => 'Valid — Perlu Edukasi Lanjutan', 'dot' => '#2563eb'],
-['value' => 'Follow Up Ulang', 'label' => 'Follow Up Ulang (Belum Tersambung)', 'dot' => '#f59e0b'],
-['value' => 'Kendala Teknis / Eskalasi', 'label' => 'Eskalasi Kendala Teknis / Paket', 'dot' => '#ea580c'],
-['value' => 'Invalid / Batal', 'label' => 'Invalid / Nomor Tidak Valid', 'dot' => '#e11d2e'],
-];
+$pkgMatchVal = old('kesesuaian_paket', old('package_verified', data_get($cust, 'kesesuaian_paket') ?? data_get($cust, 'package_verified') ?? data_get($log, 'package_verified') ?? 'sesuai'));
+$instMatchVal = old('kondisi_pemasangan', old('installation_verified', data_get($cust, 'kondisi_pemasangan') ?? data_get($cust, 'installation_verified') ?? data_get($log, 'installation_verified') ?? 'baik'));
 
-$valQcStatus = old('qc_status', $qc->qc_status ?? 'Sudah QC');
-$valAttempt = old('attempt_call', $qc->attempt_call ?? 'Attempt 1');
-$valCallStatus = old('final_call_status', $qc->final_call_status ?? 'Tersambung');
-$valPenerima = old('penerima_telepon', $qc->penerima_telepon ?? 'Pelanggan Langsung');
-$valKendala = old('kendala_layanan', $qc->kendala_layanan ?? 'Tidak Ada Kendala');
-$valCloseCall = old('hasil_close_call', $qc->hasil_close_call ?? 'Valid & Paham');
+// 3. pemahaman_billing
+$rawBilling = strtolower((string) old('pemahaman_billing', old('billing_status', data_get($cust, 'pemahaman_billing') ?? data_get($cust, 'billing_status') ?? data_get($log, 'pemahaman_billing') ?? data_get($log, 'billing_status') ?? 'paham')));
+if (str_contains($rawBilling, 'edukasi') || str_contains($rawBilling, 'tidak')) {
+$billingVal = 'perlu_edukasi';
+} elseif (str_contains($rawBilling, 'belum')) {
+$billingVal = 'belum_dikonfirmasi';
+} else {
+$billingVal = 'paham';
+}
+
+// 4. hasil_close_call (dibatasi maksimal 80 karakter sesuai aturan Controller)
+$rawCloseCall = (string) old('hasil_close_call', data_get($cust, 'hasil_close_call') ?? data_get($log, 'hasil_close_call') ?? '');
+$closeCallVal = mb_substr($rawCloseCall, 0, 80);
+
+// Catatan tambahan panjang (opsional)
+$notesVal = (string) old('catatan_qc', old('qc_notes', data_get($cust, 'catatan_qc') ?? data_get($cust, 'qc_notes') ?? data_get($log, 'notes', '')));
+
+$waDigits = preg_replace('/\D+/', '', (string) $cPhone);
+if (str_starts_with($waDigits, '0')) {
+$waDigits = '62' . substr($waDigits, 1);
+}
+
+$backUrl = Route::has('agency.customers.index') ? route('agency.customers.index') : url('/agency/customers');
+
+$updateRouteName = collect([
+'agency.customers.qc.update',
+'agency.customers.qc.store',
+'agency.customers.update',
+'agency.qc.update',
+'agency.qc.store',
+])->first(fn ($r) => Route::has($r));
+
+$formAction = ($cId && $updateRouteName) ? route($updateRouteName, $cId) : url()->current();
+$routeObj = $updateRouteName ? Route::getRoutes()->getByName($updateRouteName) : null;
+$usePut = $routeObj && in_array('PUT', $routeObj->methods(), true) && !in_array('POST', $routeObj->methods(), true);
 @endphp
 
-{{-- Header & Navigasi Cepat Antar-Seksi --}}
-<div class="qc-top-header">
-    <div>
-        <div class="qc-breadcrumb-back">
-            <a href="{{ route('agency.customers.index') }}" class="back-link-pill">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                    <polyline points="15 18 9 12 15 6" />
-                </svg>
-                <span>Kembali ke Data Pelanggan</span>
-            </a>
+{{-- 1. HERO BANNER --}}
+<section class="hero-banner dash-hero-refined">
+    <div class="hero-content">
+        <div class="hero-badge-row">
+            <span class="live-dot"></span>
+            <span>Checklist Validasi QC &bull; {{ $agencyName }}</span>
         </div>
-        <h1 class="page-title">Checklist Validasi Quality Control</h1>
-        <p class="page-subtitle">Lengkapi hasil verifikasi outbound call dan pemahaman billing pelanggan PS.</p>
+        <h1>Input Checklist QC</h1>
+        <p>Lengkapi hasil verifikasi outbound call dalam 3 langkah ringkas untuk memperbarui status Quality Control pelanggan.</p>
     </div>
 
-    <nav class="qc-section-pills" aria-label="Lompat ke Bagian Form">
-        <a href="#sec-call" class="sec-jump-pill is-active">01. Panggilan</a>
-        <a href="#sec-verify" class="sec-jump-pill">02. Verifikasi Paket</a>
-        <a href="#sec-billing" class="sec-jump-pill">03. Edukasi Billing</a>
-        <a href="#sec-closing" class="sec-jump-pill">04. Penutupan</a>
-    </nav>
-</div>
+    <div class="hero-actions-right">
+        <a href="{{ $backUrl }}" class="ag-wiz-back-btn">
+            <svg class="ag-wiz-btn-icon ag-wiz-icon-prev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M19 12H5" />
+                <polyline points="12 19 5 12 12 5" />
+            </svg>
+            <span>Kembali ke Daftar</span>
+        </a>
+    </div>
+</section>
 
-@if ($errors->any())
-<div class="alert-error-banner" role="alert">
-    <strong>Periksa kembali isian checklist QC:</strong>
-    <ul>
-        @foreach ($errors->all() as $error)
-        <li>{{ $error }}</li>
+@if($errors->any())
+<div class="ag-wiz-error-box">
+    <strong>Periksa kembali isian formulir:</strong>
+    <ul style="margin: 6px 0 0 18px;">
+        @foreach($errors->all() as $err)
+        <li>{{ $err }}</li>
         @endforeach
     </ul>
 </div>
 @endif
 
-<div class="qc-form-layout">
-    {{-- Kolom Kiri: Sticky Profil Pelanggan & Progress Kelengkapan --}}
-    <aside class="customer-profile-card qc-sticky-aside">
-        <div class="profile-top-row">
-            <span class="profile-card-badge">Pelanggan PS</span>
-            <span class="qc-status-chip" id="asideStatusChip">{{ $valQcStatus }}</span>
+{{-- 2. LAYOUT 2 KOLOM: KIRI WIZARD 3 LANGKAH, KANAN PRATINJAU DATA --}}
+<form method="POST" action="{{ $formAction }}" class="ag-wiz-layout" id="agQcWizardForm">
+    @csrf
+    @if($usePut)
+    @method('PUT')
+    @endif
+
+    {{-- Alias tersembunyi untuk kompatibilitas kolom lama/baru --}}
+    <input type="hidden" name="qc_date" id="aliasQcDate" value="{{ $qcDateVal }}">
+    <input type="hidden" name="call_time" id="aliasCallTime" value="{{ $callTimeVal }}">
+    <input type="hidden" name="call_attempt" id="aliasCallAttempt" value="{{ $attemptVal }}">
+    <input type="hidden" name="call_status" id="aliasCallStatus" value="{{ $callStatusVal }}">
+    <input type="hidden" name="status_qc" id="aliasStatusQc" value="{{ $qcStatusVal }}">
+    <input type="hidden" name="billing_status" id="aliasBillingStatus" value="{{ $billingVal }}">
+    <input type="hidden" name="qc_notes" id="aliasQcNotes" value="{{ $notesVal ?: $closeCallVal }}">
+
+    {{-- KOLOM KIRI --}}
+    <div class="ag-wiz-left">
+        {{-- Stepper Bar --}}
+        <div class="ag-wiz-stepper" role="tablist" aria-label="Langkah Validasi QC">
+            <button type="button" class="ag-wiz-step-btn is-active" data-step-target="1">
+                <span class="ag-wiz-step-num">1</span>
+                <span>Panggilan &amp; Status</span>
+            </button>
+
+            <button type="button" class="ag-wiz-step-btn" data-step-target="2">
+                <span class="ag-wiz-step-num">2</span>
+                <span>Verifikasi Paket</span>
+            </button>
+
+            <button type="button" class="ag-wiz-step-btn" data-step-target="3">
+                <span class="ag-wiz-step-num">3</span>
+                <span>Edukasi &amp; Catatan</span>
+            </button>
         </div>
 
-        <h2 class="profile-cust-name">{{ $customer->nama_pelanggan ?? '-' }}</h2>
-
-        <div class="profile-phone-box">
-            <div>
-                <small>Nomor HP Utama</small>
-                <strong id="custPhoneText">{{ $customer->no_hp_utama ?? '-' }}</strong>
-            </div>
-            <div class="phone-quick-actions">
-                @if(!empty($customer->no_hp_utama))
-                <button type="button" class="icon-action-btn" id="copyCustPhoneBtn" title="Salin Nomor HP">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <rect x="9" y="9" width="13" height="13" rx="2" />
-                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                    </svg>
-                </button>
-                <a href="https://wa.me/{{ $waPhone }}" target="_blank" rel="noopener" class="icon-action-btn is-wa" title="Hubungi via WhatsApp">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
-                    </svg>
-                </a>
-                @endif
-            </div>
-        </div>
-
-        {{-- Live Progress Kelengkapan Checklist --}}
-        <div class="qc-completion-box">
-            <div class="qc-completion-head">
-                <span>Kelengkapan Checklist</span>
-                <strong id="qcCompletionPct">0%</strong>
-            </div>
-            <div class="qc-completion-track">
-                <div class="qc-completion-fill" id="qcCompletionBar"></div>
-            </div>
-        </div>
-
-        <dl class="profile-meta-list">
-            <div>
-                <dt>Service ID / Inet</dt>
-                <dd>{{ $customer->service_id ?? '-' }}</dd>
-            </div>
-            <div>
-                <dt>Paket & Tarif Bulanan</dt>
-                <dd>{{ $customer->paket ?? '-' }} <span class="price-pill">{{ $hargaFormatted }}</span></dd>
-            </div>
-            <div>
-                <dt>Tanggal PS</dt>
-                <dd>{{ $psFormatted }}</dd>
-            </div>
-            <div>
-                <dt>Sales Force (SF)</dt>
-                <dd>{{ $customer->nama_sf ?? '-' }} {{ !empty($customer->kode_sf) ? '(' . $customer->kode_sf . ')' : '' }}</dd>
-            </div>
-            <div>
-                <dt>Alamat Pemasangan</dt>
-                <dd>{{ $customer->alamat_pemasangan ?? '-' }}</dd>
-            </div>
-        </dl>
-    </aside>
-
-    {{-- Kolom Kanan: Form Checklist Interaktif --}}
-    <form method="POST" action="{{ route('agency.customers.qc.update', $customer->id) }}" class="qc-checklist-form" id="qcChecklistForm">
-        @csrf
-        @method('PUT')
-
-        {{-- SEKSI 01: INFORMASI PANGGILAN & KONEKSI --}}
-        <section class="form-section-card" id="sec-call">
-            <div class="sec-card-header">
-                <span class="sec-number-badge">01</span>
-                <div>
-                    <h3 class="form-section-title">Informasi Panggilan & Status Koneksi</h3>
-                    <p class="sec-card-sub">Catat waktu pelaksanaan panggilan, percobaan ke berapa, dan status tersambung.</p>
+        {{-- Kartu Form Langkah Aktif --}}
+        <section class="card section-card">
+            <div class="card-header">
+                <div class="card-title-wrap">
+                    <span class="title-accent"></span>
+                    <div>
+                        <h2 id="agWizCardTitle">Informasi Panggilan &amp; Status Koneksi</h2>
+                        <p id="agWizCardSub">Catat waktu pelaksanaan panggilan, percobaan ke berapa, dan status tersambung.</p>
+                    </div>
                 </div>
+                <span class="badge badge-neutral" id="agWizStepPill">Langkah 1 dari 3</span>
             </div>
 
-            <div class="form-grid-3">
-                {{-- Custom CSS Calendar Datepicker --}}
-                <div class="form-group">
-                    <label class="form-label">Tanggal Pelaksanaan QC <span class="req">*</span></label>
-                    <div class="qc-cal-wrap" id="qcCalendarWrap">
-                        <input type="hidden" name="tanggal_qc" id="tanggalQcInput" value="{{ $defaultDate }}" class="js-track-field" required>
-                        <button type="button" class="dp-trigger-input has-value qc-cal-trigger" id="qcCalTrigger" aria-expanded="false">
-                            <span class="dp-trigger-text" id="qcCalDisplayText">-</span>
-                            <svg class="dp-trigger-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
-                                <rect x="3" y="4" width="18" height="18" rx="2.5" />
-                                <line x1="16" y1="2" x2="16" y2="6" />
-                                <line x1="8" y1="2" x2="8" y2="6" />
-                                <line x1="3" y1="10" x2="21" y2="10" />
-                            </svg>
-                        </button>
+            <div class="ag-wiz-card-body">
+                {{-- LANGKAH 1: PANGGILAN & STATUS --}}
+                <div class="ag-wiz-step-pane" data-step-pane="1">
+                    <div class="ag-wiz-grid-2">
+                        <div class="ag-wiz-field">
+                            <label class="ag-wiz-label" for="qcDateInput">Tanggal Pelaksanaan QC <span class="ag-wiz-req">*</span></label>
+                            <input type="date" id="qcDateInput" name="tanggal_qc" class="ag-wiz-input" value="{{ $qcDateVal }}" required>
+                        </div>
 
-                        <div class="qc-cal-popover" id="qcCalPopover" hidden>
-                            <div class="dp-header">
-                                <button type="button" class="dp-nav-btn" id="qcCalPrevMonth" aria-label="Bulan sebelumnya">
-                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                                        <polyline points="15 18 9 12 15 6" />
-                                    </svg>
-                                </button>
-                                <span class="dp-month-year" id="qcCalMonthYear">-</span>
-                                <button type="button" class="dp-nav-btn" id="qcCalNextMonth" aria-label="Bulan berikutnya">
-                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                                        <polyline points="9 18 15 12 9 6" />
-                                    </svg>
-                                </button>
+                        <div class="ag-wiz-field">
+                            <label class="ag-wiz-label" for="weekQcInput">Week QC</label>
+                            <div class="ag-wiz-input-box">
+                                <input type="text" id="weekQcInput" name="week_qc" class="ag-wiz-input" value="{{ $weekQcVal }}" readonly>
+                                <span class="ag-wiz-auto-tag">Otomatis</span>
                             </div>
+                        </div>
 
-                            <div class="qc-cal-weekdays">
-                                <span>Min</span><span>Sen</span><span>Sel</span><span>Rab</span><span>Kam</span><span>Jum</span><span>Sab</span>
+                        <div class="ag-wiz-field">
+                            <label class="ag-wiz-label" for="callTimeInput">Jam Panggilan <span class="ag-wiz-req">*</span></label>
+                            <input type="time" id="callTimeInput" name="jam_panggilan" class="ag-wiz-input" value="{{ $callTimeVal }}" required>
+                        </div>
+
+                        <div class="ag-wiz-field">
+                            <label class="ag-wiz-label" for="callAttemptSelect">Percobaan Panggilan Ke-</label>
+                            <select id="callAttemptSelect" name="percobaan_ke" class="rg-select">
+                                <option value="1" {{ $attemptVal === '1' ? 'selected' : '' }}>Percobaan Ke-1 (Call Pertama)</option>
+                                <option value="2" {{ $attemptVal === '2' ? 'selected' : '' }}>Percobaan Ke-2 (Follow Up 1)</option>
+                                <option value="3" {{ $attemptVal === '3' ? 'selected' : '' }}>Percobaan Ke-3 (Follow Up 2)</option>
+                                <option value="4" {{ (int) $attemptVal >= 4 ? 'selected' : '' }}>Percobaan Ke-4 atau lebih</option>
+                            </select>
+                        </div>
+
+                        <div class="ag-wiz-field ag-wiz-field--full">
+                            <span class="ag-wiz-label">Status Akhir Panggilan (Final Call Status) <span class="ag-wiz-req">*</span></span>
+                            <div class="ag-wiz-radio-row">
+                                <label class="ag-wiz-radio-pill">
+                                    <input type="radio" name="final_call_status" value="connected" {{ $callStatusVal === 'connected' ? 'checked' : '' }}>
+                                    <span>Tersambung (Connected)</span>
+                                </label>
+                                <label class="ag-wiz-radio-pill">
+                                    <input type="radio" name="final_call_status" value="not_connected" {{ $callStatusVal === 'not_connected' ? 'checked' : '' }}>
+                                    <span>Tidak Tersambung (Not Connected)</span>
+                                </label>
                             </div>
+                        </div>
 
-                            <div class="qc-cal-days-grid" id="qcCalDaysGrid"></div>
-
-                            <div class="dp-footer">
-                                <span class="qc-cal-week-hint" id="qcCalWeekHint">{{ $defaultWeek }}</span>
-                                <button type="button" class="dp-today-btn" id="qcCalTodayBtn">Hari Ini</button>
+                        <div class="ag-wiz-field ag-wiz-field--full">
+                            <span class="ag-wiz-label">Status Pengerjaan QC <span class="ag-wiz-req">*</span></span>
+                            <div class="ag-wiz-radio-row ag-wiz-radio-row--3">
+                                <label class="ag-wiz-radio-pill">
+                                    <input type="radio" name="qc_status" value="complete" {{ $qcStatusVal === 'complete' ? 'checked' : '' }}>
+                                    <span>Sudah QC (Selesai)</span>
+                                </label>
+                                <label class="ag-wiz-radio-pill">
+                                    <input type="radio" name="qc_status" value="in_progress" {{ $qcStatusVal === 'in_progress' ? 'checked' : '' }}>
+                                    <span>In Progress</span>
+                                </label>
+                                <label class="ag-wiz-radio-pill">
+                                    <input type="radio" name="qc_status" value="belum_qc" {{ $qcStatusVal === 'belum_qc' ? 'checked' : '' }}>
+                                    <span>Belum QC</span>
+                                </label>
                             </div>
+                        </div>
+                    </div>
+
+                    <div class="ag-wiz-footer">
+                        <span class="ag-wiz-required-note">Kolom bertanda <span>*</span> wajib diisi.</span>
+                        <div class="ag-wiz-footer-btns">
+                            <button type="button" class="btn btn-primary ag-wiz-btn-nav" data-go-step="2">
+                                <span>Lanjut ke Verifikasi Paket</span>
+                                <svg class="ag-wiz-btn-icon ag-wiz-icon-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M5 12h14" />
+                                    <polyline points="12 5 19 12 12 19" />
+                                </svg>
+                            </button>
                         </div>
                     </div>
                 </div>
 
-                {{-- Week QC (Auto-calculated + Editable) --}}
-                <div class="form-group">
-                    <label class="form-label" for="weekQcInput">Week QC</label>
-                    <div class="input-with-badge">
-                        <input type="text" name="week_qc" id="weekQcInput" class="form-control js-track-field" value="{{ $defaultWeek }}" readonly>
-                        <span class="input-inline-tag">Otomatis</span>
+                {{-- LANGKAH 2: VERIFIKASI PAKET & KONTAK --}}
+                <div class="ag-wiz-step-pane" data-step-pane="2" hidden>
+                    <div class="ag-wiz-grid-2">
+                        <div class="ag-wiz-field">
+                            <label class="ag-wiz-label">Paket Terdaftar Pelanggan</label>
+                            <div class="ag-wiz-input-box">
+                                <input type="text" class="ag-wiz-input" value="{{ $cPaket }}" readonly>
+                                <span class="ag-wiz-auto-tag">Data PS</span>
+                            </div>
+                        </div>
+
+                        <div class="ag-wiz-field">
+                            <label class="ag-wiz-label" for="altPhoneInput">Nomor HP Alternatif</label>
+                            <input type="text" id="altPhoneInput" name="no_hp_alternatif" class="ag-wiz-input" value="{{ $cPhone2 }}" placeholder="Contoh: 0812xxxxxxxx">
+                        </div>
+
+                        <div class="ag-wiz-field ag-wiz-field--full">
+                            <span class="ag-wiz-label">Kesesuaian Paket &amp; Tarif Bulanan</span>
+                            <div class="ag-wiz-radio-row">
+                                <label class="ag-wiz-radio-pill">
+                                    <input type="radio" name="kesesuaian_paket" value="sesuai" {{ $pkgMatchVal === 'sesuai' ? 'checked' : '' }}>
+                                    <span>Sesuai Penawaran Sales</span>
+                                </label>
+                                <label class="ag-wiz-radio-pill">
+                                    <input type="radio" name="kesesuaian_paket" value="tidak_sesuai" {{ $pkgMatchVal === 'tidak_sesuai' ? 'checked' : '' }}>
+                                    <span>Tidak Sesuai Penawaran</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="ag-wiz-field ag-wiz-field--full">
+                            <span class="ag-wiz-label">Kondisi Layanan &amp; Perangkat Terpasang</span>
+                            <div class="ag-wiz-radio-row">
+                                <label class="ag-wiz-radio-pill">
+                                    <input type="radio" name="kondisi_pemasangan" value="baik" {{ $instMatchVal === 'baik' ? 'checked' : '' }}>
+                                    <span>Aktif &amp; Berfungsi Normal</span>
+                                </label>
+                                <label class="ag-wiz-radio-pill">
+                                    <input type="radio" name="kondisi_pemasangan" value="kendala" {{ $instMatchVal === 'kendala' ? 'checked' : '' }}>
+                                    <span>Ada Kendala Teknis</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="ag-wiz-field ag-wiz-field--full">
+                            <label class="ag-wiz-label">Alamat Pemasangan</label>
+                            <div class="ag-wiz-input-box">
+                                <input type="text" class="ag-wiz-input" value="{{ $cAlamat }}" readonly>
+                                <span class="ag-wiz-auto-tag">Lokasi PS</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="ag-wiz-footer">
+                        <span class="ag-wiz-required-note">Langkah 2 dari 3 &bull; Verifikasi layanan</span>
+                        <div class="ag-wiz-footer-btns">
+                            <button type="button" class="btn btn-outline ag-wiz-btn-nav" data-go-step="1">
+                                <svg class="ag-wiz-btn-icon ag-wiz-icon-prev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M19 12H5" />
+                                    <polyline points="12 19 5 12 12 5" />
+                                </svg>
+                                <span>Sebelumnya</span>
+                            </button>
+                            <button type="button" class="btn btn-primary ag-wiz-btn-nav" data-go-step="3">
+                                <span>Lanjut ke Edukasi &amp; Catatan</span>
+                                <svg class="ag-wiz-btn-icon ag-wiz-icon-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M5 12h14" />
+                                    <polyline points="12 5 19 12 12 19" />
+                                </svg>
+                            </button>
+                        </div>
                     </div>
                 </div>
 
-                {{-- Jam Call --}}
-                <div class="form-group">
-                    <label class="form-label" for="jamCallInput">Jam Panggilan</label>
-                    <input
-                        type="time"
-                        name="jam_call"
-                        id="jamCallInput"
-                        class="form-control js-track-field"
-                        value="{{ old('jam_call', $qc->jam_call ?? now()->format('H:i')) }}">
-                </div>
-            </div>
+                {{-- LANGKAH 3: EDUKASI BILLING & HASIL CLOSE CALL --}}
+                <div class="ag-wiz-step-pane" data-step-pane="3" hidden>
+                    <div class="ag-wiz-grid-2">
+                        <div class="ag-wiz-field ag-wiz-field--full">
+                            <span class="ag-wiz-label">Status Pemahaman Billing Pelanggan <span class="ag-wiz-req">*</span></span>
+                            <div class="ag-wiz-radio-row ag-wiz-radio-row--3">
+                                <label class="ag-wiz-radio-pill">
+                                    <input type="radio" name="pemahaman_billing" value="paham" {{ $billingVal === 'paham' ? 'checked' : '' }}>
+                                    <span>Sudah Paham</span>
+                                </label>
+                                <label class="ag-wiz-radio-pill">
+                                    <input type="radio" name="pemahaman_billing" value="perlu_edukasi" {{ $billingVal === 'perlu_edukasi' ? 'checked' : '' }}>
+                                    <span>Perlu Diedukasi</span>
+                                </label>
+                                <label class="ag-wiz-radio-pill">
+                                    <input type="radio" name="pemahaman_billing" value="belum_dikonfirmasi" {{ $billingVal === 'belum_dikonfirmasi' ? 'checked' : '' }}>
+                                    <span>Belum Dikonfirmasi</span>
+                                </label>
+                            </div>
+                        </div>
 
-            <div class="form-grid-3 mt-16">
-                {{-- Custom Dropdown: Status QC --}}
-                <div class="form-group">
-                    <label class="form-label">Status Pengerjaan QC <span class="req">*</span></label>
-                    <div class="custom-select-wrap" data-select-name="qc_status">
-                        <input type="hidden" name="qc_status" value="{{ $valQcStatus }}" class="js-custom-select-input js-track-field">
-                        <button type="button" class="cs-trigger" aria-expanded="false">
-                            <span class="cs-trigger-left">
-                                <i class="cs-dot"></i>
-                                <span class="cs-label">{{ $valQcStatus }}</span>
-                            </span>
-                            <svg class="cs-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                                <polyline points="6 9 12 15 18 9" />
-                            </svg>
-                        </button>
-                        <ul class="cs-menu" role="listbox" hidden>
-                            @foreach($qcStatusOptions as $opt)
-                            <li
-                                role="option"
-                                class="cs-option {{ $valQcStatus === $opt['value'] ? 'is-selected' : '' }}"
-                                data-value="{{ $opt['value'] }}"
-                                data-label="{{ $opt['label'] }}"
-                                data-dot="{{ $opt['dot'] }}">
-                                <span class="cs-opt-left">
-                                    <i class="cs-dot" data-color="{{ $opt['dot'] }}"></i>
-                                    <span>{{ $opt['label'] }}</span>
-                                </span>
-                                <svg class="cs-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
+                        <div class="ag-wiz-field ag-wiz-field--full">
+                            <span class="ag-wiz-label">Poin Edukasi yang Disampaikan</span>
+                            <div class="ag-wiz-check-grid">
+                                <label class="ag-wiz-check-pill">
+                                    <input type="checkbox" name="edu_points[]" value="tarif_ppn" {{ $billingVal === 'paham' ? 'checked' : '' }}>
+                                    <span>Tarif paket &amp; PPN 11%</span>
+                                </label>
+                                <label class="ag-wiz-check-pill">
+                                    <input type="checkbox" name="edu_points[]" value="prorata" {{ $billingVal === 'paham' ? 'checked' : '' }}>
+                                    <span>Tagihan prorata &amp; PSB</span>
+                                </label>
+                                <label class="ag-wiz-check-pill">
+                                    <input type="checkbox" name="edu_points[]" value="jatuh_tempo" {{ $billingVal === 'paham' ? 'checked' : '' }}>
+                                    <span>Jatuh tempo tgl 20</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        {{-- Hasil Close Call (Maksimal 80 karakter sesuai validasi server) --}}
+                        <div class="ag-wiz-field ag-wiz-field--full">
+                            <div class="ag-wiz-label-row">
+                                <label class="ag-wiz-label" for="hasilCloseCallInput">Hasil Close Call (Maks. 80 Karakter) <span class="ag-wiz-req">*</span></label>
+                                <span class="ag-wiz-meta-count" id="closeCallCharCount">{{ mb_strlen($closeCallVal) }} / 80 karakter</span>
+                            </div>
+                            <div class="ag-wiz-chips">
+                                <button type="button" class="ag-wiz-chip" data-close-call="Valid - Sesuai & Paham Billing">Valid - Sesuai &amp; Paham</button>
+                                <button type="button" class="ag-wiz-chip" data-close-call="Valid - Sudah Diedukasi Prorata">Valid - Diedukasi Prorata</button>
+                                <button type="button" class="ag-wiz-chip" data-close-call="Follow Up - Tidak Diangkat (RNA)">Tidak Diangkat (RNA)</button>
+                                <button type="button" class="ag-wiz-chip" data-close-call="Follow Up - Nomor Tidak Aktif">Nomor Tidak Aktif</button>
+                                <button type="button" class="ag-wiz-chip" data-close-call="Kendala - Paket Tidak Sesuai">Paket Tidak Sesuai</button>
+                            </div>
+                            <input
+                                type="text"
+                                id="hasilCloseCallInput"
+                                name="hasil_close_call"
+                                class="ag-wiz-input"
+                                maxlength="80"
+                                value="{{ $closeCallVal }}"
+                                placeholder="Pilih chip di atas atau ketik ringkasan singkat (maks. 80 karakter)..."
+                                required>
+                        </div>
+
+                        {{-- Catatan Tambahan Opsional untuk Detail Panjang --}}
+                        <div class="ag-wiz-field ag-wiz-field--full">
+                            <div class="ag-wiz-label-row">
+                                <label class="ag-wiz-label" for="catatanQcArea">Catatan Tambahan QC (Opsional)</label>
+                                <span class="ag-wiz-meta-count" id="qcNotesCharCount">{{ mb_strlen($notesVal) }} karakter</span>
+                            </div>
+                            <textarea
+                                id="catatanQcArea"
+                                name="catatan_qc"
+                                class="ag-wiz-textarea"
+                                rows="3"
+                                style="resize: none;"
+                                placeholder="Tambahkan detail keterangan percakapan jika diperlukan...">{{ $notesVal }}</textarea>
+                        </div>
+                    </div>
+
+                    <div class="ag-wiz-footer">
+                        <span class="ag-wiz-required-note">Kolom bertanda <span>*</span> wajib diisi.</span>
+                        <div class="ag-wiz-footer-btns">
+                            <button type="button" class="btn btn-outline ag-wiz-btn-nav" data-go-step="2">
+                                <svg class="ag-wiz-btn-icon ag-wiz-icon-prev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M19 12H5" />
+                                    <polyline points="12 19 5 12 12 5" />
+                                </svg>
+                                <span>Sebelumnya</span>
+                            </button>
+                            <button type="submit" class="btn btn-primary ag-wiz-btn-nav">
+                                <svg class="ag-wiz-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                                     <polyline points="20 6 9 17 4 12" />
                                 </svg>
-                            </li>
-                            @endforeach
-                        </ul>
-                    </div>
-                </div>
-
-                {{-- Custom Dropdown: Attempt Call --}}
-                <div class="form-group">
-                    <label class="form-label">Percobaan Panggilan (Attempt)</label>
-                    <div class="custom-select-wrap" data-select-name="attempt_call">
-                        <input type="hidden" name="attempt_call" value="{{ $valAttempt }}" class="js-custom-select-input js-track-field">
-                        <button type="button" class="cs-trigger" aria-expanded="false">
-                            <span class="cs-trigger-left">
-                                <i class="cs-dot"></i>
-                                <span class="cs-label">{{ $valAttempt }}</span>
-                            </span>
-                            <svg class="cs-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                                <polyline points="6 9 12 15 18 9" />
-                            </svg>
-                        </button>
-                        <ul class="cs-menu" role="listbox" hidden>
-                            @foreach($attemptOptions as $opt)
-                            <li
-                                role="option"
-                                class="cs-option {{ $valAttempt === $opt['value'] ? 'is-selected' : '' }}"
-                                data-value="{{ $opt['value'] }}"
-                                data-label="{{ $opt['label'] }}"
-                                data-dot="{{ $opt['dot'] }}">
-                                <span class="cs-opt-left">
-                                    <i class="cs-dot" data-color="{{ $opt['dot'] }}"></i>
-                                    <span>{{ $opt['label'] }}</span>
-                                </span>
-                                <svg class="cs-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
-                                    <polyline points="20 6 9 17 4 12" />
-                                </svg>
-                            </li>
-                            @endforeach
-                        </ul>
-                    </div>
-                </div>
-
-                {{-- Custom Dropdown: Final Call Status --}}
-                <div class="form-group">
-                    <label class="form-label">Status Koneksi Panggilan <span class="req">*</span></label>
-                    <div class="custom-select-wrap" data-select-name="final_call_status" id="callStatusDropdown">
-                        <input type="hidden" name="final_call_status" id="finalCallStatusInput" value="{{ $valCallStatus }}" class="js-custom-select-input js-track-field">
-                        <button type="button" class="cs-trigger" aria-expanded="false">
-                            <span class="cs-trigger-left">
-                                <i class="cs-dot"></i>
-                                <span class="cs-label">{{ $valCallStatus }}</span>
-                            </span>
-                            <svg class="cs-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                                <polyline points="6 9 12 15 18 9" />
-                            </svg>
-                        </button>
-                        <ul class="cs-menu" role="listbox" hidden>
-                            @foreach($callStatusOptions as $opt)
-                            <li
-                                role="option"
-                                class="cs-option {{ $valCallStatus === $opt['value'] ? 'is-selected' : '' }}"
-                                data-value="{{ $opt['value'] }}"
-                                data-label="{{ $opt['label'] }}"
-                                data-dot="{{ $opt['dot'] }}">
-                                <span class="cs-opt-left">
-                                    <i class="cs-dot" data-color="{{ $opt['dot'] }}"></i>
-                                    <span>{{ $opt['label'] }}</span>
-                                </span>
-                                <svg class="cs-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
-                                    <polyline points="20 6 9 17 4 12" />
-                                </svg>
-                            </li>
-                            @endforeach
-                        </ul>
-                    </div>
-                </div>
-            </div>
-
-            {{-- Smart Banner Jika Panggilan Tidak Tersambung --}}
-            <div class="smart-unconnected-banner" id="unconnectedSmartBanner" hidden>
-                <div>
-                    <strong>Panggilan Belum Tersambung ke Pelanggan</strong>
-                    <p>Gunakan tombol isi cepat untuk menandai poin verifikasi sebagai <em>Belum Terverifikasi</em> dan menjadwalkan <em>Follow Up Ulang</em>.</p>
-                </div>
-                <button type="button" class="btn-outline-sm" id="autoFillUnconnectedBtn">Isi Cepat Belum Tersambung</button>
-            </div>
-
-            <div class="form-grid-2 mt-16">
-                {{-- Custom Dropdown: Penerima Telepon --}}
-                <div class="form-group">
-                    <label class="form-label">Penerima Telepon</label>
-                    <div class="custom-select-wrap" data-select-name="penerima_telepon">
-                        <input type="hidden" name="penerima_telepon" id="penerimaTeleponInput" value="{{ $valPenerima }}" class="js-custom-select-input js-track-field">
-                        <button type="button" class="cs-trigger" aria-expanded="false">
-                            <span class="cs-trigger-left">
-                                <i class="cs-dot"></i>
-                                <span class="cs-label">{{ $valPenerima }}</span>
-                            </span>
-                            <svg class="cs-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                                <polyline points="6 9 12 15 18 9" />
-                            </svg>
-                        </button>
-                        <ul class="cs-menu" role="listbox" hidden>
-                            @foreach($penerimaOptions as $opt)
-                            <li
-                                role="option"
-                                class="cs-option {{ $valPenerima === $opt['value'] ? 'is-selected' : '' }}"
-                                data-value="{{ $opt['value'] }}"
-                                data-label="{{ $opt['label'] }}"
-                                data-dot="{{ $opt['dot'] }}">
-                                <span class="cs-opt-left">
-                                    <i class="cs-dot" data-color="{{ $opt['dot'] }}"></i>
-                                    <span>{{ $opt['label'] }}</span>
-                                </span>
-                                <svg class="cs-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
-                                    <polyline points="20 6 9 17 4 12" />
-                                </svg>
-                            </li>
-                            @endforeach
-                        </ul>
-                    </div>
-                </div>
-
-                {{-- Hubungan Penerima (Muncul jika bukan Pelanggan Langsung) --}}
-                <div class="form-group" id="hubunganPenerimaGroup">
-                    <label class="form-label" for="hubunganPenerimaInput">Nama / Hubungan Penerima Telepon</label>
-                    <input
-                        type="text"
-                        name="hubungan_penerima"
-                        id="hubunganPenerimaInput"
-                        class="form-control"
-                        placeholder="Contoh: Ibu Siti (Istri Pelanggan)"
-                        value="{{ old('hubungan_penerima', $qc->hubungan_penerima ?? '') }}">
-                </div>
-            </div>
-        </section>
-
-        {{-- SEKSI 02: VERIFIKASI DATA & PAKET BERLANGGANAN --}}
-        <section class="form-section-card" id="sec-verify">
-            <div class="sec-card-header">
-                <span class="sec-number-badge">02</span>
-                <div>
-                    <h3 class="form-section-title">Verifikasi Data Pelanggan & Paket</h3>
-                    <p class="sec-card-sub">Pastikan identitas, alamat pemasangan, nama paket, dan tarif bulanan sesuai dengan data PS.</p>
-                </div>
-            </div>
-
-            <div class="checklist-matrix">
-                @php
-                $verifyItems = [
-                ['name' => 'verifikasi_nama', 'label' => 'Kesesuaian Nama Pelanggan', 'desc' => 'Nama yang terdaftar sesuai dengan identitas pelanggan yang dihubungi'],
-                ['name' => 'verifikasi_alamat', 'label' => 'Kesesuaian Alamat Pemasangan', 'desc' => 'Lokasi pemasangan perangkat sesuai dengan alamat pada WO'],
-                ['name' => 'verifikasi_paket', 'label' => 'Kesesuaian Paket & Kecepatan', 'desc' => 'Pelanggan mengetahui paket internet yang dipilih saat registrasi'],
-                ['name' => 'verifikasi_harga', 'label' => 'Kesesuaian Tarif Bulanan', 'desc' => 'Tarif bulanan (sebelum/sesudah PPN) sesuai info awal Sales Force'],
-                ];
-                @endphp
-
-                @foreach($verifyItems as $item)
-                @php
-                $curVal = old($item['name'], $qc->{$item['name']} ?? 'Sesuai');
-                @endphp
-                <div class="matrix-row">
-                    <div class="matrix-question">
-                        <strong>{{ $item['label'] }}</strong>
-                        <span>{{ $item['desc'] }}</span>
-                    </div>
-                    <div class="pill-radio-group">
-                        <label class="pill-radio tone-green">
-                            <input type="radio" name="{{ $item['name'] }}" value="Sesuai" class="js-track-field" {{ $curVal === 'Sesuai' ? 'checked' : '' }}>
-                            <span>Sesuai</span>
-                        </label>
-                        <label class="pill-radio tone-red">
-                            <input type="radio" name="{{ $item['name'] }}" value="Tidak Sesuai" class="js-track-field" {{ $curVal === 'Tidak Sesuai' ? 'checked' : '' }}>
-                            <span>Tidak Sesuai</span>
-                        </label>
-                        <label class="pill-radio tone-neutral">
-                            <input type="radio" name="{{ $item['name'] }}" value="Belum Terverifikasi" class="js-track-field" {{ $curVal === 'Belum Terverifikasi' ? 'checked' : '' }}>
-                            <span>Belum Terverifikasi</span>
-                        </label>
-                    </div>
-                </div>
-                @endforeach
-            </div>
-        </section>
-
-        {{-- SEKSI 03: PEMAHAMAN BILLING & EDUKASI PELANGGAN --}}
-        <section class="form-section-card" id="sec-billing">
-            <div class="sec-card-header">
-                <span class="sec-number-badge">03</span>
-                <div>
-                    <h3 class="form-section-title">Pemahaman Billing & Edukasi Layanan</h3>
-                    <p class="sec-card-sub">Validasi pemahaman pelanggan terkait biaya pasang, tagihan prorata, dan kanal pembayaran resmi.</p>
-                </div>
-            </div>
-
-            <div class="checklist-matrix">
-                @php
-                $billingItems = [
-                [
-                'name' => 'info_biaya_psb',
-                'label' => 'Informasi Biaya Pasang Baru (PSB)',
-                'desc' => 'Pelanggan memahami ketentuan biaya pasang / promo PSB yang berlaku',
-                'opts' => [
-                ['val' => 'Sudah Diinfokan SF', 'lbl' => 'Sudah Paham', 'tone' => 'tone-green'],
-                ['val' => 'Belum Diinfokan SF', 'lbl' => 'Perlu Edukasi', 'tone' => 'tone-amber'],
-                ['val' => 'Tidak Tahu', 'lbl' => 'Belum Terkaji', 'tone' => 'tone-neutral'],
-                ],
-                ],
-                [
-                'name' => 'info_prorata',
-                'label' => 'Pemahaman Tagihan Bulan Pertama (Prorata)',
-                'desc' => 'Penjelasan perhitungan tagihan proporsional sejak tanggal aktif (PS)',
-                'opts' => [
-                ['val' => 'Sudah Paham', 'lbl' => 'Sudah Paham', 'tone' => 'tone-green'],
-                ['val' => 'Perlu Dijelaskan', 'lbl' => 'Perlu Dijelaskan', 'tone' => 'tone-amber'],
-                ['val' => 'Belum Terinfo', 'lbl' => 'Belum Terinfo', 'tone' => 'tone-neutral'],
-                ],
-                ],
-                [
-                'name' => 'info_tanggal_tagihan',
-                'label' => 'Periode Terbit Tagihan & Jatuh Tempo (Tgl 5 - 20)',
-                'desc' => 'Pelanggan mengetahui jadwal pembayaran rutin setiap bulan agar terhindar isolir',
-                'opts' => [
-                ['val' => 'Sudah Paham', 'lbl' => 'Sudah Paham', 'tone' => 'tone-green'],
-                ['val' => 'Perlu Dijelaskan', 'lbl' => 'Perlu Dijelaskan', 'tone' => 'tone-amber'],
-                ['val' => 'Belum Terinfo', 'lbl' => 'Belum Terinfo', 'tone' => 'tone-neutral'],
-                ],
-                ],
-                [
-                'name' => 'info_kanal_pembayaran',
-                'label' => 'Kanal Pembayaran Resmi & Aplikasi MyTelkomsel',
-                'desc' => 'Edukasi cek tagihan mandiri dan pembayaran melalui kanal resmi',
-                'opts' => [
-                ['val' => 'Sudah Paham', 'lbl' => 'Sudah Paham', 'tone' => 'tone-green'],
-                ['val' => 'Perlu Dijelaskan', 'lbl' => 'Perlu Dijelaskan', 'tone' => 'tone-amber'],
-                ['val' => 'Belum Terinfo', 'lbl' => 'Belum Terinfo', 'tone' => 'tone-neutral'],
-                ],
-                ],
-                ];
-                @endphp
-
-                @foreach($billingItems as $bItem)
-                @php
-                $curBVal = old($bItem['name'], $qc->{$bItem['name']} ?? $bItem['opts'][0]['val']);
-                @endphp
-                <div class="matrix-row">
-                    <div class="matrix-question">
-                        <strong>{{ $bItem['label'] }}</strong>
-                        <span>{{ $bItem['desc'] }}</span>
-                    </div>
-                    <div class="pill-radio-group">
-                        @foreach($bItem['opts'] as $opt)
-                        <label class="pill-radio {{ $opt['tone'] }}">
-                            <input type="radio" name="{{ $bItem['name'] }}" value="{{ $opt['val'] }}" class="js-track-field" {{ $curBVal === $opt['val'] ? 'checked' : '' }}>
-                            <span>{{ $opt['lbl'] }}</span>
-                        </label>
-                        @endforeach
-                    </div>
-                </div>
-                @endforeach
-            </div>
-
-            {{-- Kesimpulan Pemahaman Billing & Status Edukasi --}}
-            <div class="form-grid-2 mt-20">
-                @php
-                $valPemahaman = old('pemahaman_billing', $qc->pemahaman_billing ?? 'Paham');
-                $valEdukasi = old('edukasi_diberikan', $qc->edukasi_diberikan ?? 'Ya, Sudah Diedukasi');
-                @endphp
-                <div class="form-group">
-                    <label class="form-label">Kesimpulan Pemahaman Billing <span class="req">*</span></label>
-                    <div class="radio-card-group">
-                        <label class="radio-card tone-green">
-                            <input type="radio" name="pemahaman_billing" value="Paham" class="js-track-field" {{ $valPemahaman === 'Paham' ? 'checked' : '' }}>
-                            <div>
-                                <strong>Paham Billing</strong>
-                                <small>Pelanggan mengerti paket, tarif & jatuh tempo</small>
-                            </div>
-                        </label>
-                        <label class="radio-card tone-amber">
-                            <input type="radio" name="pemahaman_billing" value="Perlu Diedukasi" class="js-track-field" {{ $valPemahaman === 'Perlu Diedukasi' ? 'checked' : '' }}>
-                            <div>
-                                <strong>Perlu Diedukasi</strong>
-                                <small>Masih butuh penjelasan ulang / follow up</small>
-                            </div>
-                        </label>
-                    </div>
-                </div>
-
-                <div class="form-group">
-                    <label class="form-label">Tindakan Edukasi oleh Petugas QC</label>
-                    <div class="radio-card-group">
-                        <label class="radio-card tone-blue">
-                            <input type="radio" name="edukasi_diberikan" value="Ya, Sudah Diedukasi" class="js-track-field" {{ $valEdukasi === 'Ya, Sudah Diedukasi' ? 'checked' : '' }}>
-                            <div>
-                                <strong>Sudah Diedukasi</strong>
-                                <small>Telah dijelaskan lengkap saat telepon</small>
-                            </div>
-                        </label>
-                        <label class="radio-card tone-neutral">
-                            <input type="radio" name="edukasi_diberikan" value="Belum Dapat Diedukasi" class="js-track-field" {{ $valEdukasi === 'Belum Dapat Diedukasi' ? 'checked' : '' }}>
-                            <div>
-                                <strong>Belum Dapat Diedukasi</strong>
-                                <small>Panggilan terputus / belum tersambung</small>
-                            </div>
-                        </label>
+                                <span>Simpan Hasil QC</span>
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
         </section>
+    </div>
 
-        {{-- SEKSI 04: KENDALA, PENUTUPAN & CATATAN (TEXTAREA NON-RESIZABLE) --}}
-        <section class="form-section-card" id="sec-closing">
-            <div class="sec-card-header">
-                <span class="sec-number-badge">04</span>
+    {{-- KOLOM KANAN: PRATINJAU DATA OTOMATIS --}}
+    <aside class="card section-card ag-wiz-preview">
+        <div class="card-header">
+            <div class="card-title-wrap">
+                <span class="title-accent"></span>
                 <div>
-                    <h3 class="form-section-title">Kendala Layanan, Hasil Close Call & Catatan</h3>
-                    <p class="sec-card-sub">Pilih hasil akhir validasi panggilan dan tuliskan ringkasan percakapan.</p>
+                    <h2>Pratinjau Data</h2>
+                    <p>Ringkasan otomatis sebelum disimpan.</p>
                 </div>
             </div>
+            <span class="badge {{ $statusBadge }}" id="pvStatusBadge">{{ $statusLabel }}</span>
+        </div>
 
-            <div class="form-grid-2">
-                {{-- Custom Dropdown: Kendala Layanan --}}
-                <div class="form-group">
-                    <label class="form-label">Temuan Kendala Layanan / Paket</label>
-                    <div class="custom-select-wrap" data-select-name="kendala_layanan">
-                        <input type="hidden" name="kendala_layanan" value="{{ $valKendala }}" class="js-custom-select-input js-track-field">
-                        <button type="button" class="cs-trigger" aria-expanded="false">
-                            <span class="cs-trigger-left">
-                                <i class="cs-dot"></i>
-                                <span class="cs-label">{{ $valKendala }}</span>
-                            </span>
-                            <svg class="cs-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                                <polyline points="6 9 12 15 18 9" />
-                            </svg>
-                        </button>
-                        <ul class="cs-menu" role="listbox" hidden>
-                            @foreach($kendalaOptions as $opt)
-                            <li
-                                role="option"
-                                class="cs-option {{ $valKendala === $opt['value'] ? 'is-selected' : '' }}"
-                                data-value="{{ $opt['value'] }}"
-                                data-label="{{ $opt['label'] }}"
-                                data-dot="{{ $opt['dot'] }}">
-                                <span class="cs-opt-left">
-                                    <i class="cs-dot" data-color="{{ $opt['dot'] }}"></i>
-                                    <span>{{ $opt['label'] }}</span>
-                                </span>
-                                <svg class="cs-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
-                                    <polyline points="20 6 9 17 4 12" />
-                                </svg>
-                            </li>
-                            @endforeach
-                        </ul>
-                    </div>
+        <div class="ag-wiz-preview-body">
+            {{-- Kotak Highlight Pink Pelanggan --}}
+            <div class="ag-wiz-highlight-box">
+                <div class="ag-wiz-hl-top">
+                    <span>Pelanggan PS &bull; {{ $cPhone ?: 'Tanpa No. HP' }}</span>
+                    <strong id="pvCompletionPct">100%</strong>
+                </div>
+                <div class="ag-wiz-hl-name">{{ $cName }}</div>
+                <div class="ag-wiz-hl-sub">
+                    SID: {{ $cSid }} &bull; Tgl PS: {{ $cPsDate ? \Carbon\Carbon::parse($cPsDate)->format('d M Y') : '-' }}
                 </div>
 
-                {{-- Custom Dropdown: Hasil Close Call --}}
-                <div class="form-group">
-                    <label class="form-label">Hasil Close Call <span class="req">*</span></label>
-                    <div class="custom-select-wrap" data-select-name="hasil_close_call">
-                        <input type="hidden" name="hasil_close_call" id="hasilCloseCallInput" value="{{ $valCloseCall }}" class="js-custom-select-input js-track-field">
-                        <button type="button" class="cs-trigger" aria-expanded="false">
-                            <span class="cs-trigger-left">
-                                <i class="cs-dot"></i>
-                                <span class="cs-label">{{ $valCloseCall }}</span>
-                            </span>
-                            <svg class="cs-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                                <polyline points="6 9 12 15 18 9" />
-                            </svg>
-                        </button>
-                        <ul class="cs-menu" role="listbox" hidden>
-                            @foreach($closeCallOptions as $opt)
-                            <li
-                                role="option"
-                                class="cs-option {{ $valCloseCall === $opt['value'] ? 'is-selected' : '' }}"
-                                data-value="{{ $opt['value'] }}"
-                                data-label="{{ $opt['label'] }}"
-                                data-dot="{{ $opt['dot'] }}">
-                                <span class="cs-opt-left">
-                                    <i class="cs-dot" data-color="{{ $opt['dot'] }}"></i>
-                                    <span>{{ $opt['label'] }}</span>
-                                </span>
-                                <svg class="cs-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
-                                    <polyline points="20 6 9 17 4 12" />
-                                </svg>
-                            </li>
-                            @endforeach
-                        </ul>
-                    </div>
+                @if($cPhone)
+                <div class="ag-wiz-hl-actions">
+                    <button type="button" class="ag-wiz-mini-action" id="qcCopyPhoneBtn" data-copy="{{ $cPhone }}">
+                        <span>Salin No. HP</span>
+                    </button>
+                    <a href="https://wa.me/{{ $waDigits }}" target="_blank" rel="noopener" class="ag-wiz-mini-action ag-wiz-mini-action--wa">
+                        <span>WhatsApp</span>
+                    </a>
                 </div>
+                @endif
             </div>
 
-            {{-- Kepuasan Pelanggan --}}
-            @php
-            $valKepuasan = old('kepuasan_pelanggan', $qc->kepuasan_pelanggan ?? 'Puas');
-            @endphp
-            <div class="form-group mt-16">
-                <label class="form-label">Respon & Kepuasan Pelanggan</label>
-                <div class="pill-radio-group">
-                    <label class="pill-radio tone-green">
-                        <input type="radio" name="kepuasan_pelanggan" value="Puas" class="js-track-field" {{ $valKepuasan === 'Puas' ? 'checked' : '' }}>
-                        <span>Puas</span>
-                    </label>
-                    <label class="pill-radio tone-blue">
-                        <input type="radio" name="kepuasan_pelanggan" value="Cukup Puas" class="js-track-field" {{ $valKepuasan === 'Cukup Puas' ? 'checked' : '' }}>
-                        <span>Cukup Puas</span>
-                    </label>
-                    <label class="pill-radio tone-amber">
-                        <input type="radio" name="kepuasan_pelanggan" value="Kurang Puas" class="js-track-field" {{ $valKepuasan === 'Kurang Puas' ? 'checked' : '' }}>
-                        <span>Kurang Puas</span>
-                    </label>
-                    <label class="pill-radio tone-neutral">
-                        <input type="radio" name="kepuasan_pelanggan" value="Belum Dinilai" class="js-track-field" {{ $valKepuasan === 'Belum Dinilai' ? 'checked' : '' }}>
-                        <span>Belum Dinilai</span>
-                    </label>
-                </div>
+            {{-- Baris Ringkasan Key-Value --}}
+            <div class="ag-wiz-kv-row">
+                <span>Paket &amp; Tarif</span>
+                <strong>
+                    {{ $cPaket }}
+                    @if($cTarif)
+                    ({{ is_numeric($cTarif) ? 'Rp ' . number_format((float) $cTarif, 0, ',', '.') : $cTarif }})
+                    @endif
+                </strong>
             </div>
 
-            {{-- Textarea Catatan (Terkunci resize: none + Quick Note Chips) --}}
-            <div class="form-group mt-16">
-                <div class="textarea-label-row">
-                    <label class="form-label" for="catatanQcTextarea">Catatan Hasil Panggilan QC</label>
-                    <span class="char-counter" id="catatanCharCounter">0 / 500</span>
-                </div>
-
-                <div class="quick-notes-bar" aria-label="Template Catatan Cepat">
-                    <button type="button" class="quick-note-chip" data-note="Pelanggan terhubung langsung, sudah paham detail paket, tarif bulanan, serta jadwal pembayaran tgl 5-20.">+ Paham Lengkap</button>
-                    <button type="button" class="quick-note-chip" data-note="Sudah diberikan edukasi ulang terkait tagihan prorata bulan pertama dan pembayaran via MyTelkomsel.">+ Sudah Diedukasi</button>
-                    <button type="button" class="quick-note-chip" data-note="Nomor berdering namun belum diangkat, dijadwalkan panggilan follow up ulang.">+ Tidak Diangkat</button>
-                    <button type="button" class="quick-note-chip" data-note="Terdapat ketidaksesuaian informasi harga paket dari SF, perlu tindak lanjut.">+ Selisih Info SF</button>
-                </div>
-
-                <textarea
-                    name="catatan"
-                    id="catatanQcTextarea"
-                    class="form-control form-textarea-fixed js-track-field"
-                    rows="4"
-                    maxlength="500"
-                    placeholder="Tuliskan ringkasan hasil verifikasi, pertanyaan pelanggan, atau tindak lanjut yang diperlukan...">{{ old('catatan', $qc->catatan ?? '') }}</textarea>
+            <div class="ag-wiz-kv-row">
+                <span>Tanggal &amp; Week QC</span>
+                <strong id="pvDateWeek">{{ \Carbon\Carbon::parse($qcDateVal)->format('d M Y') }} ({{ $weekQcVal }})</strong>
             </div>
 
-            <div class="form-actions-bar">
-                <a href="{{ route('agency.customers.index') }}" class="btn-secondary">Batal</a>
-                <button type="submit" class="btn-primary-red btn-submit-qc">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                        <polyline points="20 6 9 17 4 12" />
-                    </svg>
-                    <span>Simpan Hasil Checklist QC</span>
-                </button>
+            <div class="ag-wiz-kv-row">
+                <span>Jam &amp; Percobaan</span>
+                <strong id="pvTimeAttempt">{{ $callTimeVal }} &bull; Ke-{{ $attemptVal }}</strong>
             </div>
-        </section>
-    </form>
-</div>
 
+            <div class="ag-wiz-kv-row">
+                <span>Status Koneksi</span>
+                <strong id="pvCallStatus">{{ $callStatusVal === 'connected' ? 'Tersambung' : 'Tidak Tersambung' }}</strong>
+            </div>
+
+            <div class="ag-wiz-kv-row">
+                <span>Pemahaman Billing</span>
+                <strong id="pvBilling">{{ $billingVal === 'paham' ? 'Sudah Paham' : ($billingVal === 'perlu_edukasi' ? 'Perlu Diedukasi' : 'Belum Dikonfirmasi') }}</strong>
+            </div>
+
+            <div class="ag-wiz-kv-row">
+                <span>Hasil Close Call</span>
+                <strong id="pvCloseCall">{{ $closeCallVal ?: 'Belum diisi' }}</strong>
+            </div>
+        </div>
+    </aside>
+</form>
+
+@push('scripts')
 <script>
-    // 1. Custom CSS Calendar Datepicker (Indonesian)
-    (function() {
-        const wrap = document.getElementById('qcCalendarWrap');
-        const trigger = document.getElementById('qcCalTrigger');
-        const popover = document.getElementById('qcCalPopover');
-        const hiddenInput = document.getElementById('tanggalQcInput');
-        const displayText = document.getElementById('qcCalDisplayText');
-        const monthYearLabel = document.getElementById('qcCalMonthYear');
-        const daysGrid = document.getElementById('qcCalDaysGrid');
+    document.addEventListener('DOMContentLoaded', function() {
+        const STEP_META = {
+            1: {
+                title: 'Informasi Panggilan & Status Koneksi',
+                sub: 'Catat waktu pelaksanaan panggilan, percobaan ke berapa, dan status tersambung.'
+            },
+            2: {
+                title: 'Verifikasi Paket & Pemasangan',
+                sub: 'Pastikan paket layanan, tarif bulanan, dan kondisi perangkat di lokasi sudah sesuai.'
+            },
+            3: {
+                title: 'Edukasi Billing & Hasil Close Call',
+                sub: 'Konfirmasi pemahaman tagihan pelanggan dan pilih hasil close call (maks. 80 karakter).'
+            }
+        };
+
+        const stepBtns = document.querySelectorAll('.ag-wiz-step-btn');
+        const stepPanes = document.querySelectorAll('.ag-wiz-step-pane');
+        const cardTitle = document.getElementById('agWizCardTitle');
+        const cardSub = document.getElementById('agWizCardSub');
+        const stepPill = document.getElementById('agWizStepPill');
+
+        function setStep(stepNum) {
+            const num = Number(stepNum);
+            stepBtns.forEach(function(btn) {
+                const target = Number(btn.dataset.stepTarget);
+                btn.classList.toggle('is-active', target === num);
+                btn.classList.toggle('is-done', target < num);
+            });
+
+            stepPanes.forEach(function(pane) {
+                pane.hidden = Number(pane.dataset.stepPane) !== num;
+            });
+
+            if (STEP_META[num]) {
+                if (cardTitle) cardTitle.textContent = STEP_META[num].title;
+                if (cardSub) cardSub.textContent = STEP_META[num].sub;
+            }
+            if (stepPill) stepPill.textContent = 'Langkah ' + num + ' dari 3';
+        }
+
+        stepBtns.forEach(btn => btn.addEventListener('click', () => setStep(btn.dataset.stepTarget)));
+        document.querySelectorAll('[data-go-step]').forEach(btn => {
+            btn.addEventListener('click', () => setStep(btn.dataset.goStep));
+        });
+
+        // Update Pratinjau & Alias Otomatis
+        const form = document.getElementById('agQcWizardForm');
+        const dateInput = document.getElementById('qcDateInput');
         const weekInput = document.getElementById('weekQcInput');
-        const weekHint = document.getElementById('qcCalWeekHint');
+        const timeInput = document.getElementById('callTimeInput');
+        const attemptSel = document.getElementById('callAttemptSelect');
+        const closeCallInput = document.getElementById('hasilCloseCallInput');
+        const closeCallCount = document.getElementById('closeCallCharCount');
+        const notesArea = document.getElementById('catatanQcArea');
+        const charCount = document.getElementById('qcNotesCharCount');
 
-        if (!wrap || !trigger || !popover || !hiddenInput) return;
+        const aliasQcDate = document.getElementById('aliasQcDate');
+        const aliasCallTime = document.getElementById('aliasCallTime');
+        const aliasCallAttempt = document.getElementById('aliasCallAttempt');
+        const aliasCallStatus = document.getElementById('aliasCallStatus');
+        const aliasStatusQc = document.getElementById('aliasStatusQc');
+        const aliasBillingStatus = document.getElementById('aliasBillingStatus');
+        const aliasQcNotes = document.getElementById('aliasQcNotes');
 
-        const monthNamesFull = [
-            'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-            'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
-        ];
-        const monthNamesShort = [
-            'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
-            'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'
-        ];
+        const pvStatusBadge = document.getElementById('pvStatusBadge');
+        const pvCompletionPct = document.getElementById('pvCompletionPct');
+        const pvDateWeek = document.getElementById('pvDateWeek');
+        const pvTimeAttempt = document.getElementById('pvTimeAttempt');
+        const pvCallStatus = document.getElementById('pvCallStatus');
+        const pvBilling = document.getElementById('pvBilling');
+        const pvCloseCall = document.getElementById('pvCloseCall');
 
-        function parseIsoDate(isoStr) {
-            const parts = (isoStr || '').split('-').map(Number);
-            if (parts.length === 3 && parts[0] && parts[1] && parts[2]) {
-                return new Date(parts[0], parts[1] - 1, parts[2]);
-            }
-            return new Date();
-        }
+        const MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
-        function toIsoDate(dateObj) {
-            const y = dateObj.getFullYear();
-            const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-            const d = String(dateObj.getDate()).padStart(2, '0');
-            return `${y}-${m}-${d}`;
-        }
-
-        function calcWeekLabel(dateObj) {
-            const weekNum = Math.ceil(dateObj.getDate() / 7);
-            return `Week ${weekNum}`;
-        }
-
-        let selectedDate = parseIsoDate(hiddenInput.value);
-        let viewYear = selectedDate.getFullYear();
-        let viewMonth = selectedDate.getMonth();
-
-        function updateSelectedDisplay() {
-            const iso = toIsoDate(selectedDate);
-            hiddenInput.value = iso;
-            displayText.textContent = `${String(selectedDate.getDate()).padStart(2, '0')} ${monthNamesShort[selectedDate.getMonth()]} ${selectedDate.getFullYear()}`;
-            const wk = calcWeekLabel(selectedDate);
-            if (weekInput) weekInput.value = wk;
-            if (weekHint) weekHint.textContent = wk;
-            hiddenInput.dispatchEvent(new Event('change'));
-        }
-
-        function renderCalendarGrid() {
-            monthYearLabel.textContent = `${monthNamesFull[viewMonth]} ${viewYear}`;
-            daysGrid.innerHTML = '';
-
-            const firstDayIndex = new Date(viewYear, viewMonth, 1).getDay();
-            const totalDaysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-            const today = new Date();
-
-            for (let i = 0; i < firstDayIndex; i++) {
-                const blank = document.createElement('span');
-                blank.className = 'qc-cal-day is-empty';
-                daysGrid.appendChild(blank);
+        function syncPreview() {
+            if (dateInput && dateInput.value && weekInput) {
+                const parts = dateInput.value.split('-');
+                const day = parseInt(parts[2] || '1', 10);
+                const mIdx = Math.max(0, parseInt(parts[1] || '1', 10) - 1);
+                const weekStr = 'Week ' + Math.max(1, Math.ceil(day / 7));
+                weekInput.value = weekStr;
+                if (aliasQcDate) aliasQcDate.value = dateInput.value;
+                if (pvDateWeek) {
+                    pvDateWeek.textContent = day + ' ' + MONTHS_ID[mIdx] + ' ' + parts[0] + ' (' + weekStr + ')';
+                }
             }
 
-            for (let day = 1; day <= totalDaysInMonth; day++) {
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.className = 'qc-cal-day';
-                btn.textContent = day;
+            if (timeInput && aliasCallTime) aliasCallTime.value = timeInput.value || '';
+            if (attemptSel && aliasCallAttempt) aliasCallAttempt.value = attemptSel.value || '1';
 
-                const isSelected =
-                    selectedDate.getFullYear() === viewYear &&
-                    selectedDate.getMonth() === viewMonth &&
-                    selectedDate.getDate() === day;
-
-                const isToday =
-                    today.getFullYear() === viewYear &&
-                    today.getMonth() === viewMonth &&
-                    today.getDate() === day;
-
-                if (isSelected) btn.classList.add('is-selected');
-                if (isToday && !isSelected) btn.classList.add('is-today');
-
-                btn.addEventListener('click', () => {
-                    selectedDate = new Date(viewYear, viewMonth, day);
-                    updateSelectedDisplay();
-                    renderCalendarGrid();
-                    popover.hidden = true;
-                    trigger.setAttribute('aria-expanded', 'false');
-                });
-
-                daysGrid.appendChild(btn);
+            if (pvTimeAttempt && timeInput && attemptSel) {
+                pvTimeAttempt.textContent = (timeInput.value || '-') + ' \u2022 Ke-' + (attemptSel.value || '1');
             }
-        }
 
-        trigger.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const willOpen = popover.hidden;
-            closeAllCustomDropdowns();
-            popover.hidden = !willOpen;
-            trigger.setAttribute('aria-expanded', String(willOpen));
-            if (willOpen) {
-                viewYear = selectedDate.getFullYear();
-                viewMonth = selectedDate.getMonth();
-                renderCalendarGrid();
+            const callVal = form?.querySelector('[name="final_call_status"]:checked')?.value;
+            if (aliasCallStatus && callVal) aliasCallStatus.value = callVal;
+            if (pvCallStatus) {
+                pvCallStatus.textContent = callVal === 'not_connected' ? 'Tidak Tersambung' : 'Tersambung';
             }
-        });
 
-        document.getElementById('qcCalPrevMonth').addEventListener('click', (e) => {
-            e.stopPropagation();
-            viewMonth -= 1;
-            if (viewMonth < 0) {
-                viewMonth = 11;
-                viewYear -= 1;
+            const billVal = form?.querySelector('[name="pemahaman_billing"]:checked')?.value;
+            if (aliasBillingStatus && billVal) aliasBillingStatus.value = billVal;
+            if (pvBilling) {
+                pvBilling.textContent = billVal === 'perlu_edukasi' ?
+                    'Perlu Diedukasi' :
+                    (billVal === 'belum_dikonfirmasi' ? 'Belum Dikonfirmasi' : 'Sudah Paham');
             }
-            renderCalendarGrid();
-        });
 
-        document.getElementById('qcCalNextMonth').addEventListener('click', (e) => {
-            e.stopPropagation();
-            viewMonth += 1;
-            if (viewMonth > 11) {
-                viewMonth = 0;
-                viewYear += 1;
+            const qcVal = form?.querySelector('[name="qc_status"]:checked')?.value;
+            if (aliasStatusQc && qcVal) aliasStatusQc.value = qcVal;
+            if (pvStatusBadge && qcVal) {
+                pvStatusBadge.className = 'badge ' + (qcVal === 'complete' ? 'badge-success' : (qcVal === 'in_progress' ? 'badge-warning' : 'badge-neutral'));
+                pvStatusBadge.textContent = qcVal === 'complete' ? 'Sudah QC' : (qcVal === 'in_progress' ? 'In Progress' : 'Belum QC');
             }
-            renderCalendarGrid();
-        });
 
-        document.getElementById('qcCalTodayBtn').addEventListener('click', () => {
-            selectedDate = new Date();
-            viewYear = selectedDate.getFullYear();
-            viewMonth = selectedDate.getMonth();
-            updateSelectedDisplay();
-            renderCalendarGrid();
-            popover.hidden = true;
-            trigger.setAttribute('aria-expanded', 'false');
-        });
-
-        document.addEventListener('click', (e) => {
-            if (!wrap.contains(e.target)) {
-                popover.hidden = true;
-                trigger.setAttribute('aria-expanded', 'false');
+            if (closeCallInput) {
+                if (closeCallInput.value.length > 80) {
+                    closeCallInput.value = closeCallInput.value.slice(0, 80);
+                }
+                const ccLen = closeCallInput.value.length;
+                if (closeCallCount) closeCallCount.textContent = ccLen + ' / 80 karakter';
+                if (pvCloseCall) pvCloseCall.textContent = closeCallInput.value.trim() || 'Belum diisi';
             }
-        });
 
-        updateSelectedDisplay();
-        renderCalendarGrid();
-    })();
-
-    // 2. Custom Styled Select Dropdowns
-    function closeAllCustomDropdowns(exceptWrap) {
-        document.querySelectorAll('.custom-select-wrap').forEach((wrap) => {
-            if (exceptWrap && wrap === exceptWrap) return;
-            const menu = wrap.querySelector('.cs-menu');
-            const trig = wrap.querySelector('.cs-trigger');
-            if (menu) menu.hidden = true;
-            if (trig) trig.setAttribute('aria-expanded', 'false');
-        });
-    }
-
-    function setCustomSelectValue(wrap, newValue) {
-        const input = wrap.querySelector('.js-custom-select-input');
-        const labelEl = wrap.querySelector('.cs-trigger .cs-label');
-        const dotEl = wrap.querySelector('.cs-trigger .cs-dot');
-        const options = wrap.querySelectorAll('.cs-option');
-
-        let matchedOption = null;
-        options.forEach((opt) => {
-            const isMatch = opt.dataset.value === newValue;
-            opt.classList.toggle('is-selected', isMatch);
-            if (isMatch) matchedOption = opt;
-        });
-
-        if (matchedOption) {
-            if (input) input.value = matchedOption.dataset.value;
-            if (labelEl) labelEl.textContent = matchedOption.dataset.label;
-            if (dotEl && matchedOption.dataset.dot) {
-                dotEl.style.backgroundColor = matchedOption.dataset.dot;
+            if (notesArea && aliasQcNotes) {
+                aliasQcNotes.value = notesArea.value.trim() || (closeCallInput?.value.trim() || '');
             }
-            if (input) input.dispatchEvent(new Event('change'));
-        }
-    }
-
-    document.querySelectorAll('.custom-select-wrap').forEach((wrap) => {
-        const trigger = wrap.querySelector('.cs-trigger');
-        const menu = wrap.querySelector('.cs-menu');
-        const input = wrap.querySelector('.js-custom-select-input');
-
-        wrap.querySelectorAll('.cs-option .cs-dot[data-color]').forEach((dot) => {
-            dot.style.backgroundColor = dot.dataset.color;
-        });
-
-        if (input) {
-            setCustomSelectValue(wrap, input.value);
-        }
-
-        trigger.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const willOpen = menu.hidden;
-            closeAllCustomDropdowns(wrap);
-            const calPopover = document.getElementById('qcCalPopover');
-            if (calPopover) calPopover.hidden = true;
-
-            menu.hidden = !willOpen;
-            trigger.setAttribute('aria-expanded', String(willOpen));
-        });
-
-        wrap.querySelectorAll('.cs-option').forEach((opt) => {
-            opt.addEventListener('click', (e) => {
-                e.stopPropagation();
-                setCustomSelectValue(wrap, opt.dataset.value);
-                menu.hidden = true;
-                trigger.setAttribute('aria-expanded', 'false');
-            });
-        });
-    });
-
-    document.addEventListener('click', () => closeAllCustomDropdowns());
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
-            closeAllCustomDropdowns();
-            const calPopover = document.getElementById('qcCalPopover');
-            if (calPopover) calPopover.hidden = true;
-        }
-    });
-
-    // 3. Interaktivitas: Smart Call Status, Penerima Telepon, Quick Notes & Live Progress
-    (function() {
-        const callStatusInput = document.getElementById('finalCallStatusInput');
-        const unconnectedBanner = document.getElementById('unconnectedSmartBanner');
-        const autoFillBtn = document.getElementById('autoFillUnconnectedBtn');
-        const penerimaInput = document.getElementById('penerimaTeleponInput');
-        const hubunganGroup = document.getElementById('hubunganPenerimaGroup');
-        const qcStatusInput = document.querySelector('input[name="qc_status"]');
-        const asideChip = document.getElementById('asideStatusChip');
-
-        function syncCallStatusState() {
-            const val = callStatusInput ? callStatusInput.value : 'Tersambung';
-            const isConnected = val === 'Tersambung' || val === 'Diangkat Orang Lain';
-            if (unconnectedBanner) {
-                unconnectedBanner.hidden = isConnected;
+            if (charCount && notesArea) {
+                charCount.textContent = notesArea.value.length + ' karakter';
             }
+
+            let score = 0;
+            if (dateInput?.value) score += 20;
+            if (timeInput?.value) score += 15;
+            if (callVal) score += 20;
+            if (qcVal) score += 20;
+            if (billVal) score += 15;
+            if (closeCallInput?.value.trim()) score += 10;
+            if (pvCompletionPct) pvCompletionPct.textContent = score + '%';
         }
 
-        function syncPenerimaState() {
-            if (!penerimaInput || !hubunganGroup) return;
-            const showHubungan = penerimaInput.value === 'Keluarga / Pasangan' || penerimaInput.value === 'Orang Lain';
-            hubunganGroup.style.opacity = showHubungan ? '1' : '0.55';
-        }
+        form?.addEventListener('change', syncPreview);
+        form?.addEventListener('input', syncPreview);
+        syncPreview();
 
-        if (callStatusInput) {
-            callStatusInput.addEventListener('change', syncCallStatusState);
-            syncCallStatusState();
-        }
+        // Jika validasi browser gagal pada langkah tersembunyi, arahkan otomatis ke langkah terkait
+        form?.addEventListener('invalid', function(e) {
+            const pane = e.target.closest('.ag-wiz-step-pane');
+            if (pane && pane.dataset.stepPane) {
+                setStep(pane.dataset.stepPane);
+            }
+        }, true);
 
-        if (penerimaInput) {
-            penerimaInput.addEventListener('change', syncPenerimaState);
-            syncPenerimaState();
-        }
-
-        if (qcStatusInput && asideChip) {
-            qcStatusInput.addEventListener('change', () => {
-                asideChip.textContent = qcStatusInput.value;
-            });
-        }
-
-        if (autoFillBtn) {
-            autoFillBtn.addEventListener('click', () => {
-                ['verifikasi_nama', 'verifikasi_alamat', 'verifikasi_paket', 'verifikasi_harga'].forEach((name) => {
-                    const radio = document.querySelector(`input[name="${name}"][value="Belum Terverifikasi"]`);
-                    if (radio) radio.checked = true;
-                });
-
-                const psb = document.querySelector('input[name="info_biaya_psb"][value="Tidak Tahu"]');
-                if (psb) psb.checked = true;
-
-                ['info_prorata', 'info_tanggal_tagihan', 'info_kanal_pembayaran'].forEach((name) => {
-                    const radio = document.querySelector(`input[name="${name}"][value="Belum Terinfo"]`);
-                    if (radio) radio.checked = true;
-                });
-
-                const edukasi = document.querySelector('input[name="edukasi_diberikan"][value="Belum Dapat Diedukasi"]');
-                if (edukasi) edukasi.checked = true;
-
-                const kepuasan = document.querySelector('input[name="kepuasan_pelanggan"][value="Belum Dinilai"]');
-                if (kepuasan) kepuasan.checked = true;
-
-                const closeWrap = document.querySelector('.custom-select-wrap[data-select-name="hasil_close_call"]');
-                if (closeWrap) setCustomSelectValue(closeWrap, 'Follow Up Ulang');
-
-                const statusWrap = document.querySelector('.custom-select-wrap[data-select-name="qc_status"]');
-                if (statusWrap) setCustomSelectValue(statusWrap, 'In Progress');
-
-                updateCompletionMeter();
-            });
-        }
-
-        // Salin nomor HP pelanggan
-        const copyBtn = document.getElementById('copyCustPhoneBtn');
-        const phoneText = document.getElementById('custPhoneText');
-        if (copyBtn && phoneText) {
-            copyBtn.addEventListener('click', () => {
-                const num = phoneText.textContent.trim();
-                if (!num || num === '-') return;
-                navigator.clipboard?.writeText(num).then(() => {
-                    copyBtn.classList.add('is-copied');
-                    setTimeout(() => copyBtn.classList.remove('is-copied'), 1300);
-                });
-            });
-        }
-
-        // Quick Note Chips + Character Counter untuk Textarea Non-Resizable
-        const catatanArea = document.getElementById('catatanQcTextarea');
-        const charCounter = document.getElementById('catatanCharCounter');
-
-        function updateCharCounter() {
-            if (!catatanArea || !charCounter) return;
-            charCounter.textContent = `${catatanArea.value.length} / 500`;
-        }
-
-        if (catatanArea) {
-            catatanArea.addEventListener('input', () => {
-                updateCharCounter();
-                updateCompletionMeter();
-            });
-            updateCharCounter();
-        }
-
-        document.querySelectorAll('.quick-note-chip').forEach((chip) => {
-            chip.addEventListener('click', () => {
-                if (!catatanArea) return;
-                const template = chip.dataset.note || '';
-                const current = catatanArea.value.trim();
-                catatanArea.value = current ? `${current} ${template}` : template;
-                catatanArea.focus();
-                updateCharCounter();
-                updateCompletionMeter();
+        // Quick-select Hasil Close Call (mengisi langsung, tidak menumpuk > 80 karakter)
+        document.querySelectorAll('[data-close-call]').forEach(function(chip) {
+            chip.addEventListener('click', function() {
+                if (!closeCallInput) return;
+                closeCallInput.value = (this.dataset.closeCall || '').slice(0, 80);
+                closeCallInput.focus();
+                syncPreview();
             });
         });
 
-        // Live Completion Progress Bar
-        const pctEl = document.getElementById('qcCompletionPct');
-        const barEl = document.getElementById('qcCompletionBar');
-
-        function updateCompletionMeter() {
-            const radioNames = new Set();
-            document.querySelectorAll('#qcChecklistForm input[type="radio"].js-track-field').forEach((r) => {
-                radioNames.add(r.name);
-            });
-
-            let totalItems = radioNames.size + 4; // + tanggal_qc, final_call_status, hasil_close_call, catatan
-            let filledItems = 0;
-
-            radioNames.forEach((name) => {
-                if (document.querySelector(`#qcChecklistForm input[name="${name}"]:checked`)) {
-                    filledItems += 1;
+        // Salin No HP
+        const copyBtn = document.getElementById('qcCopyPhoneBtn');
+        if (copyBtn) {
+            copyBtn.addEventListener('click', function() {
+                navigator.clipboard?.writeText(this.dataset.copy || '');
+                const span = this.querySelector('span');
+                if (span) {
+                    span.textContent = 'Tersalin';
+                    setTimeout(() => {
+                        span.textContent = 'Salin No. HP';
+                    }, 1200);
                 }
             });
-
-            if (document.getElementById('tanggalQcInput')?.value) filledItems += 1;
-            if (document.getElementById('finalCallStatusInput')?.value) filledItems += 1;
-            if (document.getElementById('hasilCloseCallInput')?.value) filledItems += 1;
-            if ((catatanArea?.value || '').trim().length > 0) filledItems += 1;
-
-            const pct = Math.min(100, Math.round((filledItems / totalItems) * 100));
-            if (pctEl) pctEl.textContent = `${pct}%`;
-            if (barEl) barEl.style.width = `${pct}%`;
         }
-
-        document.querySelectorAll('#qcChecklistForm .js-track-field').forEach((el) => {
-            el.addEventListener('change', updateCompletionMeter);
-        });
-
-        updateCompletionMeter();
-
-        // Highlight active section pill saat scroll
-        const jumpPills = document.querySelectorAll('.sec-jump-pill');
-        jumpPills.forEach((pill) => {
-            pill.addEventListener('click', () => {
-                jumpPills.forEach((p) => p.classList.remove('is-active'));
-                pill.classList.add('is-active');
-            });
-        });
-    })();
+    });
 </script>
+@endpush
 @endsection

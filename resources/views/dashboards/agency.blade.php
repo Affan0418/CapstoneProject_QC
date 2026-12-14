@@ -1,1028 +1,530 @@
-@extends('layouts.agency')
+@extends('layouts.workspace')
 
-@section('title', 'Dashboard Agency')
+@section('title', 'Dashboard Agency — QC Monitoring')
 @section('breadcrumb', 'Dashboard')
 
 @section('content')
 @php
-$agencyName = auth()->user()->agency?->name ?? 'Agency Mitra';
-$branchName = auth()->user()->agency?->branch?->name ?? 'Palembang';
+    $user = auth()->user();
+    $agencyName = data_get($user, 'agency.name') ?? ($agency->name ?? session('agency_name') ?? 'Agency Aktif');
+    $branchName = data_get($user, 'agency.branch.name') ?? data_get($user, 'branch.name') ?? ($branchName ?? 'Palembang');
 
-$monthShort = [
-'01' => 'Jan', '02' => 'Feb', '03' => 'Mar', '04' => 'Apr',
-'05' => 'Mei', '06' => 'Jun', '07' => 'Jul', '08' => 'Agu',
-'09' => 'Sep', '10' => 'Okt', '11' => 'Nov', '12' => 'Des',
-];
-$monthFull = [
-'01' => 'Januari', '02' => 'Februari', '03' => 'Maret', '04' => 'April',
-'05' => 'Mei', '06' => 'Juni', '07' => 'Juli', '08' => 'Agustus',
-'09' => 'September', '10' => 'Oktober', '11' => 'November', '12' => 'Desember',
-];
-$isAllPeriod = ($periode === 'all' || !preg_match('/^\d{4}-\d{2}$/', $periode));
-$activeYear = $isAllPeriod ? now()->format('Y') : substr($periode, 0, 4);
-$activeMonth = $isAllPeriod ? '' : substr($periode, 5, 2);
-$periodDisplayLabel = $isAllPeriod
-? 'Semua Periode'
-: (($monthFull[$activeMonth] ?? $activeMonth) . ' ' . $activeYear);
+    $total   = (int) ($totalPelanggan ?? $totalCustomers ?? data_get($stats ?? null, 'total', 0));
+    $selesai = (int) ($sudahQc ?? $qcSelesai ?? data_get($stats ?? null, 'sudah_qc', 0));
+    $belum   = (int) ($belumQc ?? $belumDihubungi ?? max(0, $total - $selesai));
+    $paham   = (int) ($pahamBilling ?? data_get($billingStats ?? null, 'paham', 0));
+    $edukasi = (int) ($perluDiedukasi ?? data_get($billingStats ?? null, 'perlu_diedukasi', 0));
 
-$totalCallRecords = array_sum($callStatusData);
+    $pctSelesai = $total > 0 ? min(100, (int) round(($selesai / $total) * 100)) : 0;
+    $pctBelum   = $total > 0 ? min(100, (int) round(($belum / $total) * 100)) : 0;
+    $pctPaham   = $total > 0 ? min(100, (int) round(($paham / $total) * 100)) : 0;
+    $pctEdukasi = $total > 0 ? min(100, (int) round(($edukasi / $total) * 100)) : 0;
+
+    $activeTab     = (string) request('tab', 'belum_qc');
+    $selectedMonth = (string) request('month', $selectedPeriod ?? 'all');
+
+    $queueList = collect($workQueue ?? $pendingCustomers ?? $customers ?? []);
+    $sfList    = collect($salesPerformance ?? $sfPerformance ?? []);
+
+    $trendLabels = $trendLabels ?? ['Nov 2026', 'Des 2026'];
+    $trendPs     = $trendPs ?? [0, 0];
+    $trendQc     = $trendQc ?? [0, 0];
+
+    $callStatsNormalized = collect($callBreakdown ?? [])->map(function ($item) {
+        $raw = strtolower(trim((string) data_get($item, 'label', '')));
+        $map = [
+            'belum_dihubungi' => 'Belum Dihubungi',
+            'not_connected'   => 'Gagal Dihubungi',
+            'connected'       => 'Tersambung',
+        ];
+        return [
+            'label' => $map[$raw] ?? data_get($item, 'label', 'Belum Dihubungi'),
+            'count' => (int) data_get($item, 'count', 0),
+            'pct'   => (int) data_get($item, 'pct', 0),
+        ];
+    });
+    $totalCalls = (int) $callStatsNormalized->sum('count');
 @endphp
 
-{{-- Welcome Hero Banner (Selaras Branch Dashboard) --}}
-<section class="agency-hero-banner" aria-label="Sambutan Dashboard Agency">
-    <div class="hero-banner-left">
-        <span class="hero-status-pill">
-            <span class="hero-status-dot"></span>
-            Monitoring QC &bull; {{ $agencyName }}
-        </span>
-
-        <h1 class="hero-welcome-title">Selamat Datang, {{ auth()->user()->name }}!</h1>
-        <p class="hero-welcome-sub">
-            Ringkasan pelanggan PS dan progres Quality Control <strong>{{ $agencyName }}</strong>.
-        </p>
-
-        <div class="hero-meta-strip">
+{{-- 1. HERO BANNER (IDENTIK BRANCH) --}}
+<section class="hero-banner dash-hero-refined">
+    <div class="hero-content">
+        <div class="hero-badge-row">
+            <span class="live-dot"></span>
+            <span>Monitoring QC &bull; {{ $agencyName }}</span>
+        </div>
+        <h1>Selamat Datang, {{ $user->name ?? 'User Agency' }}!</h1>
+        <p>Ringkasan pelanggan PS dan progres Quality Control <strong>{{ $agencyName }}</strong>.</p>
+        <div class="dash-hero-meta">
             <span>Agency: <strong>{{ $agencyName }}</strong></span>
-            <span class="hero-meta-dot">&bull;</span>
+            <span class="dash-meta-dot">&bull;</span>
             <span>Cabang: <strong>{{ $branchName }}</strong></span>
-            <span class="hero-meta-dot">&bull;</span>
+            <span class="dash-meta-dot">&bull;</span>
             <span>Role: <strong>SPV Agency</strong></span>
         </div>
     </div>
 
-    <div class="hero-banner-right">
-        <form method="GET" action="{{ route('agency.dashboard') }}" id="monthFilterForm" class="custom-datepicker-wrap">
-            <input type="hidden" name="periode" id="periodeHiddenInput" value="{{ $periode }}">
-
-            <button type="button" class="dp-trigger-input {{ !$isAllPeriod ? 'has-value' : '' }}" id="mpTriggerBtn" aria-expanded="false">
-                <span class="dp-trigger-text">{{ $periodDisplayLabel }}</span>
-                <svg class="dp-trigger-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
-                    <rect x="3" y="4" width="18" height="18" rx="2.5" />
-                    <line x1="16" y1="2" x2="16" y2="6" />
-                    <line x1="8" y1="2" x2="8" y2="6" />
-                    <line x1="3" y1="10" x2="21" y2="10" />
-                </svg>
-            </button>
-
-            <div class="dp-popover-card" id="mpPopoverCard" hidden>
-                <div class="dp-header">
-                    <button type="button" class="dp-nav-btn" id="mpPrevYear" aria-label="Tahun sebelumnya">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                            <polyline points="15 18 9 12 15 6" />
-                        </svg>
-                    </button>
-                    <span
-                        class="dp-month-year"
-                        id="mpYearLabel"
-                        data-year="{{ $activeYear }}"
-                        data-active-year="{{ $activeYear }}"
-                        data-active-month="{{ $activeMonth }}"
-                        data-now-year="{{ now()->format('Y') }}"
-                        data-now-month="{{ now()->format('m') }}">{{ $activeYear }}</span>
-                    <button type="button" class="dp-nav-btn" id="mpNextYear" aria-label="Tahun berikutnya">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                            <polyline points="9 18 15 12 9 6" />
-                        </svg>
-                    </button>
-                </div>
-
-                <div class="mp-months-grid">
-                    @foreach($monthShort as $num => $label)
-                    <button
-                        type="button"
-                        class="mp-month-btn {{ (!$isAllPeriod && $activeMonth === $num) ? 'is-selected' : '' }}"
-                        data-month="{{ $num }}">
-                        {{ $label }}
-                    </button>
-                    @endforeach
-                </div>
-
-                <div class="dp-footer">
-                    <button type="button" class="dp-clear-btn" id="mpAllPeriodBtn">Semua Periode</button>
-                    <button type="button" class="dp-today-btn" id="mpThisMonthBtn">Bulan Ini</button>
-                </div>
-            </div>
+    <div class="hero-actions-right">
+        <form method="GET" action="{{ url()->current() }}">
+            <select name="month" class="ag-period-select" onchange="this.form.submit()">
+                <option value="all" {{ $selectedMonth === 'all' ? 'selected' : '' }}>Semua Periode</option>
+                @foreach(($periods ?? []) as $p)
+                    <option value="{{ data_get($p, 'value') }}" {{ $selectedMonth === (string) data_get($p, 'value') ? 'selected' : '' }}>
+                        {{ data_get($p, 'label') }}
+                    </option>
+                @endforeach
+            </select>
         </form>
 
-        <div class="hero-visual-badge" aria-hidden="true">
-            <div class="hero-bars-group">
-                <span class="hbar hbar-1"></span>
-                <span class="hbar hbar-2"></span>
-                <span class="hbar hbar-3"></span>
-            </div>
-            <span class="hero-check-circle">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="20 6 9 17 4 12" />
-                </svg>
-            </span>
+        <div class="hero-graphic-card" aria-hidden="true">
+            <span class="bar b1"></span>
+            <span class="bar b2"></span>
+            <span class="bar b3"></span>
+            <span class="shield-badge">&#10003;</span>
         </div>
     </div>
 </section>
 
-{{-- 4 Kartu KPI Interaktif dengan Gelombang Bawah --}}
-<section class="kpi-grid" aria-label="Ringkasan KPI Agency">
-    @foreach($cards as $card)
-    <article
-        class="card kpi-card kpi-card--interactive tone-{{ $card['tone'] }}"
-        role="button"
-        tabindex="0"
-        data-kpi-key="{{ $card['key'] }}"
-        data-sudah-qc-url="{{ \Illuminate\Support\Facades\Route::has('agency.customers.index') ? route('agency.customers.index', ['status' => 'sudah_qc']) : '' }}">
-        <div class="kpi-header kpi-header--spread">
-            <div class="kpi-header-left">
-                <span class="kpi-icon icon-{{ $card['tone'] }}">
-                    @if($card['icon'] === 'users')
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                        <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                        <circle cx="9" cy="7" r="4" />
-                        <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-                        <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-                    </svg>
-                    @elseif($card['icon'] === 'clock')
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                        <circle cx="12" cy="12" r="10" />
-                        <polyline points="12 6 12 12 16 14" />
-                    </svg>
-                    @elseif($card['icon'] === 'check-circle')
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                        <polyline points="22 4 12 14.01 9 11.01" />
-                    </svg>
-                    @else
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                        <path d="m12 2 9 4v6c0 5-9 10-9 10S3 17 3 12V6z" />
-                        <path d="m8 12 3 3 5-6" />
-                    </svg>
-                    @endif
-                </span>
-                <h2 class="kpi-label">{{ $card['label'] }}</h2>
-            </div>
-            <span class="kpi-share-pill">{{ $card['badge'] }}</span>
-        </div>
-        <div class="kpi-value">{{ number_format($card['value'], 0, ',', '.') }}</div>
-        <div class="kpi-foot-meta">
-            <p class="kpi-sub">{{ $card['sub'] }}</p>
-            <span class="kpi-hover-hint">{{ $card['action'] }} &rarr;</span>
-        </div>
-
-        <svg class="kpi-wave-svg" viewBox="0 0 260 28" preserveAspectRatio="none" aria-hidden="true">
-            <path class="kpi-wave-fill" d="M0,22 C65,26 130,10 195,14 C225,16 245,10 260,7 L260,28 L0,28 Z" />
-            <path class="kpi-wave-stroke" d="M0,22 C65,26 130,10 195,14 C225,16 245,10 260,7" fill="none" stroke-width="2.2" />
-        </svg>
-    </article>
-    @endforeach
-</section>
-
-{{-- Baris Grafik Analitik Interaktif --}}
-<section class="analytics-two-col" aria-label="Grafik Analitik QC">
-    <article class="chart-card">
-        <div class="card-head-row">
-            <div class="section-head-accent">
-                <h2 class="card-title">Tren Pelanggan PS vs. Selesai QC</h2>
-                <p class="card-sub">{{ $trendSubtitle }}</p>
-            </div>
-            <div class="chart-controls-group">
-                <div class="chart-legend-inline">
-                    <span class="legend-dot-item"><i class="dot-ps"></i> PS</span>
-                    <span class="legend-dot-item"><i class="dot-qc"></i> QC</span>
+{{-- 2. 4 KARTU KPI (100% IDENTIK BRANCH) --}}
+<section class="kpi-grid">
+    <article class="card kpi-card interactive-card kpi-card--clickable tone-red">
+        <div class="kpi-card-link">
+            <div class="kpi-header kpi-header--spread">
+                <div class="kpi-header-left">
+                    <span class="kpi-icon icon-red">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
+                        </svg>
+                    </span>
+                    <span class="kpi-label">Total Pelanggan</span>
                 </div>
-                <div class="chart-type-switch" role="group" aria-label="Tipe Grafik">
-                    <button type="button" class="chart-switch-btn is-active" data-chart-type="bar">Batang</button>
-                    <button type="button" class="chart-switch-btn" data-chart-type="line">Garis</button>
-                </div>
+                <span class="kpi-share-pill">100%</span>
             </div>
-        </div>
-        <div class="chart-canvas-wrap">
-            <canvas
-                id="psVsQcTrendChart"
-                data-labels="{{ json_encode($trendLabels) }}"
-                data-ps="{{ json_encode($trendPsData) }}"
-                data-qc="{{ json_encode($trendQcData) }}"></canvas>
-        </div>
-    </article>
-
-    <article class="chart-card">
-        <div class="card-head-row">
-            <div class="section-head-accent">
-                <h2 class="card-title">Status Koneksi Panggilan</h2>
-                <p class="card-sub">Arahkan kursor atau klik item untuk melihat porsi koneksi.</p>
-            </div>
-            <span class="kpi-share-pill">{{ $totalCallRecords }} Panggilan</span>
-        </div>
-
-        @if($totalCallRecords > 0)
-        <div class="donut-layout-wrap">
-            <div class="chart-canvas-wrap--donut">
-                <canvas
-                    id="callStatusDonutChart"
-                    data-labels="{{ json_encode($callStatusLabels) }}"
-                    data-values="{{ json_encode($callStatusData) }}"></canvas>
-                <div class="donut-center-stat" id="donutCenterStat">
-                    <strong id="donutCenterValue">{{ $totalCallRecords }}</strong>
-                    <span id="donutCenterLabel">Total Call</span>
-                </div>
-            </div>
-            <ul class="donut-legend-list" id="callStatusLegend"></ul>
-        </div>
-        @else
-        <div class="chart-empty-state">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
-                <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
-            </svg>
-            <strong>Belum Ada Riwayat Panggilan</strong>
-            <span>Grafik distribusi koneksi akan muncul otomatis setelah hasil QC pertama disimpan.</span>
-        </div>
-        @endif
-    </article>
-</section>
-
-{{-- Dua Kolom Tabel Operasional dengan Cross-Filter --}}
-<div class="agency-two-col" id="worklistSection">
-    <section class="table-card">
-        <div class="card-head-row">
-            <div class="section-head-accent">
-                <h2 class="card-title">Daftar Kerja Panggilan QC</h2>
-                <p class="card-sub">Klik nama pelanggan untuk pratinjau paket, atau klik nama SF di kanan untuk menyaring.</p>
-            </div>
-            @if(\Illuminate\Support\Facades\Route::has('agency.customers.index'))
-            <a href="{{ route('agency.customers.index') }}" class="btn-outline-sm">Lihat Semua</a>
-            @endif
-        </div>
-
-        <div class="worklist-toolbar">
-            <div class="card-mini-tabs" role="tablist">
-                <button type="button" class="mini-tab-btn is-active" data-tab-target="tabPendingList">
-                    Belum QC <span class="mini-tab-count" id="pendingCountBadge">{{ $pendingCustomers->count() }}</span>
-                </button>
-                <button type="button" class="mini-tab-btn" data-tab-target="tabFollowUpList">
-                    Perlu Diedukasi / Follow Up <span class="mini-tab-count" id="followUpCountBadge">{{ $followUpCustomers->count() }}</span>
-                </button>
-            </div>
-
-            <div class="mini-search-wrap">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="11" cy="11" r="8" />
-                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            <div class="kpi-value">{{ number_format($total) }}</div>
+            <div class="kpi-sub">Pelanggan PS ditugaskan ke Agency</div>
+            <div class="kpi-sparkline" aria-hidden="true">
+                <svg viewBox="0 0 220 32" preserveAspectRatio="none">
+                    <path d="M0,26 Q75,23 145,17 T220,10 L220,32 L0,32 Z" fill="currentColor" fill-opacity="0.10"/>
+                    <path d="M0,26 Q75,23 145,17 T220,10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
                 </svg>
-                <input
-                    type="text"
-                    id="worklistSearchInput"
-                    placeholder="Filter cepat nama / HP / SF..."
-                    autocomplete="off">
+            </div>
+        </div>
+    </article>
+
+    <article class="card kpi-card interactive-card kpi-card--clickable tone-green">
+        <div class="kpi-card-link">
+            <div class="kpi-header kpi-header--spread">
+                <div class="kpi-header-left">
+                    <span class="kpi-icon icon-green">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>
+                        </svg>
+                    </span>
+                    <span class="kpi-label">Sudah QC</span>
+                </div>
+                <span class="kpi-share-pill">{{ $pctSelesai }}%</span>
+            </div>
+            <div class="kpi-value">{{ number_format($selesai) }}</div>
+            <div class="kpi-sub">Selesai dihubungi &amp; dicatat</div>
+            <div class="kpi-sparkline" aria-hidden="true">
+                <svg viewBox="0 0 220 32" preserveAspectRatio="none">
+                    <path d="M0,27 Q80,25 150,21 T220,16 L220,32 L0,32 Z" fill="currentColor" fill-opacity="0.10"/>
+                    <path d="M0,27 Q80,25 150,21 T220,16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+                </svg>
+            </div>
+        </div>
+    </article>
+
+    <article class="card kpi-card interactive-card kpi-card--clickable tone-amber">
+        <div class="kpi-card-link">
+            <div class="kpi-header kpi-header--spread">
+                <div class="kpi-header-left">
+                    <span class="kpi-icon icon-amber">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                            <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+                        </svg>
+                    </span>
+                    <span class="kpi-label">Belum QC</span>
+                </div>
+                <span class="kpi-share-pill">{{ $pctBelum }}%</span>
+            </div>
+            <div class="kpi-value">{{ number_format($belum) }}</div>
+            <div class="kpi-sub">Antrean panggilan verifikasi billing</div>
+            <div class="kpi-sparkline" aria-hidden="true">
+                <svg viewBox="0 0 220 32" preserveAspectRatio="none">
+                    <path d="M0,26 Q75,24 145,19 T220,13 L220,32 L0,32 Z" fill="currentColor" fill-opacity="0.10"/>
+                    <path d="M0,26 Q75,24 145,19 T220,13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+                </svg>
+            </div>
+        </div>
+    </article>
+
+    <article class="card kpi-card interactive-card kpi-card--clickable tone-blue">
+        <div class="kpi-card-link">
+            <div class="kpi-header kpi-header--spread">
+                <div class="kpi-header-left">
+                    <span class="kpi-icon icon-blue">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                        </svg>
+                    </span>
+                    <span class="kpi-label">Paham Billing</span>
+                </div>
+                <span class="kpi-share-pill">{{ $pctPaham }}%</span>
+            </div>
+            <div class="kpi-value">{{ number_format($paham) }}</div>
+            <div class="kpi-sub">{{ $edukasi }} pelanggan perlu diedukasi ({{ $pctEdukasi }}%)</div>
+            <div class="kpi-sparkline" aria-hidden="true">
+                <svg viewBox="0 0 220 32" preserveAspectRatio="none">
+                    <path d="M0,26 Q75,24 145,19 T220,13 L220,32 L0,32 Z" fill="currentColor" fill-opacity="0.10"/>
+                    <path d="M0,26 Q75,24 145,19 T220,13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+                </svg>
+            </div>
+        </div>
+    </article>
+</section>
+
+{{-- 3. ANALYTICS GRID: TREN PS VS QC & STATUS KONEKSI PANGGILAN --}}
+<div class="analytics-grid">
+    <section class="card section-card">
+        <div class="card-header">
+            <div class="card-title-wrap">
+                <span class="title-accent"></span>
+                <div>
+                    <h2>Tren Pelanggan PS vs. Selesai QC</h2>
+                    <p>Perbandingan volume pelanggan PS masuk vs selesai QC per bulan</p>
+                </div>
+            </div>
+            <div class="ag-tab-group">
+                <button type="button" class="ag-tab-btn is-active" data-chart-type="bar">Batang</button>
+                <button type="button" class="ag-tab-btn" data-chart-type="line">Garis</button>
             </div>
         </div>
 
-        <div class="active-filter-bar" id="activeSfFilterBar" hidden>
-            <span>Menampilkan pelanggan milik SF: <strong id="activeSfFilterName">-</strong></span>
-            <button type="button" id="clearSfFilterBtn" aria-label="Hapus filter SF">Hapus Filter &times;</button>
-        </div>
-
-        <div class="table-responsive" id="tabPendingList">
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Pelanggan & MSISDN</th>
-                        <th>Sales Force</th>
-                        <th>Tgl PS</th>
-                        <th class="text-right">Aksi</th>
-                    </tr>
-                </thead>
-                <tbody id="pendingTableBody">
-                    @forelse($pendingCustomers as $cust)
-                    @php
-                    $sfLabel = $cust->sales_name ?: 'Tanpa SF';
-                    $psFormatted = $cust->ps_date ? \Carbon\Carbon::parse($cust->ps_date)->format('d M Y') : '-';
-                    $hargaFormatted = isset($cust->harga_paket) && $cust->harga_paket !== null
-                    ? 'Rp ' . number_format((float) $cust->harga_paket, 0, ',', '.')
-                    : '-';
-                    @endphp
-                    <tr
-                        class="worklist-row"
-                        data-sf="{{ mb_strtolower($sfLabel) }}"
-                        data-search="{{ mb_strtolower($cust->name . ' ' . $cust->msisdn . ' ' . $sfLabel) }}">
-                        <td>
-                            <button
-                                type="button"
-                                class="cell-primary-btn js-open-drawer"
-                                data-name="{{ $cust->name }}"
-                                data-msisdn="{{ $cust->msisdn ?? '-' }}"
-                                data-sid="{{ $cust->service_id ?? '-' }}"
-                                data-paket="{{ $cust->paket ?? '-' }}"
-                                data-harga="{{ $hargaFormatted }}"
-                                data-ps="{{ $psFormatted }}"
-                                data-sf="{{ $sfLabel }}"
-                                data-alamat="{{ $cust->alamat_pemasangan ?? '-' }}"
-                                data-notes="{{ $cust->notes ?? '' }}"
-                                data-qc-url="{{ route('agency.customers.qc.edit', $cust->id) }}">
-                                {{ $cust->name }}
-                            </button>
-                            <div class="msisdn-copy-row">
-                                <span class="cell-secondary">{{ $cust->msisdn }}</span>
-                                @if(!empty($cust->msisdn))
-                                <button type="button" class="btn-copy-msisdn" data-copy="{{ $cust->msisdn }}" title="Salin nomor HP">
-                                    Salin
-                                </button>
-                                @endif
-                            </div>
-                        </td>
-                        <td>{{ $sfLabel }}</td>
-                        <td>{{ $psFormatted }}</td>
-                        <td class="text-right">
-                            <a href="{{ route('agency.customers.qc.edit', $cust->id) }}" class="btn-qc-action">
-                                Input QC
-                            </a>
-                        </td>
-                    </tr>
-                    @empty
-                    <tr class="static-empty-row">
-                        <td colspan="4" class="empty-state-cell">
-                            Semua pelanggan pada periode ini sudah selesai di-QC.
-                        </td>
-                    </tr>
-                    @endforelse
-                    <tr id="pendingFilterEmptyRow" hidden>
-                        <td colspan="4" class="empty-state-cell">
-                            Tidak ada pelanggan dalam antrean yang cocok dengan filter aktif.
-                        </td>
-                    </tr>
-                </tbody>
-            </table>
-        </div>
-
-        <div class="table-responsive" id="tabFollowUpList" hidden>
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Pelanggan & MSISDN</th>
-                        <th>Sales Force</th>
-                        <th>Keterangan</th>
-                        <th class="text-right">Aksi</th>
-                    </tr>
-                </thead>
-                <tbody id="followUpTableBody">
-                    @forelse($followUpCustomers as $item)
-                    @php
-                    $sfLabel = $item->sales_name ?: 'Tanpa SF';
-                    $psFormatted = $item->ps_date ? \Carbon\Carbon::parse($item->ps_date)->format('d M Y') : '-';
-                    $hargaFormatted = isset($item->harga_paket) && $item->harga_paket !== null
-                    ? 'Rp ' . number_format((float) $item->harga_paket, 0, ',', '.')
-                    : '-';
-                    @endphp
-                    <tr
-                        class="worklist-row"
-                        data-sf="{{ mb_strtolower($sfLabel) }}"
-                        data-search="{{ mb_strtolower($item->name . ' ' . $item->msisdn . ' ' . $sfLabel) }}">
-                        <td>
-                            <button
-                                type="button"
-                                class="cell-primary-btn js-open-drawer"
-                                data-name="{{ $item->name }}"
-                                data-msisdn="{{ $item->msisdn ?? '-' }}"
-                                data-sid="{{ $item->service_id ?? '-' }}"
-                                data-paket="{{ $item->paket ?? '-' }}"
-                                data-harga="{{ $hargaFormatted }}"
-                                data-ps="{{ $psFormatted }}"
-                                data-sf="{{ $sfLabel }}"
-                                data-alamat="{{ $item->alamat_pemasangan ?? '-' }}"
-                                data-notes="{{ $item->notes ?? '' }}"
-                                data-qc-url="{{ route('agency.customers.qc.edit', $item->id) }}">
-                                {{ $item->name }}
-                            </button>
-                            <div class="msisdn-copy-row">
-                                <span class="cell-secondary">{{ $item->msisdn }}</span>
-                                @if(!empty($item->msisdn))
-                                <button type="button" class="btn-copy-msisdn" data-copy="{{ $item->msisdn }}" title="Salin nomor HP">
-                                    Salin
-                                </button>
-                                @endif
-                            </div>
-                        </td>
-                        <td>{{ $sfLabel }}</td>
-                        <td>
-                            <span class="badge-edukasi">{{ $item->pemahaman_billing ?? $item->hasil_close_call }}</span>
-                        </td>
-                        <td class="text-right">
-                            <a href="{{ route('agency.customers.qc.edit', $item->id) }}" class="btn-outline-sm">
-                                Update QC
-                            </a>
-                        </td>
-                    </tr>
-                    @empty
-                    <tr class="static-empty-row">
-                        <td colspan="4" class="empty-state-cell">
-                            Tidak ada pelanggan yang memerlukan edukasi atau follow up ulang.
-                        </td>
-                    </tr>
-                    @endforelse
-                    <tr id="followUpFilterEmptyRow" hidden>
-                        <td colspan="4" class="empty-state-cell">
-                            Tidak ada pelanggan tindak lanjut yang cocok dengan filter aktif.
-                        </td>
-                    </tr>
-                </tbody>
-            </table>
+        <div class="ag-chart-wrap">
+            <canvas id="agencyTrendChart"></canvas>
         </div>
     </section>
 
-    <section class="table-card">
-        <div class="card-head-row">
-            <div class="section-head-accent">
-                <h2 class="card-title">Performa Tim Sales Force</h2>
-                <p class="card-sub">Klik baris SF untuk menyaring antrean pelanggan di sebelah kiri.</p>
+    <section class="card section-card">
+        <div class="card-header">
+            <div class="card-title-wrap">
+                <span class="title-accent"></span>
+                <div>
+                    <h2>Status Koneksi Panggilan</h2>
+                    <p>Distribusi status sambungan dari seluruh upaya call QC</p>
+                </div>
             </div>
+            <span class="badge badge-neutral">{{ $totalCalls }} Panggilan</span>
         </div>
 
-        <div class="table-responsive">
-            <table class="data-table" id="sfPerformanceTable">
-                <thead>
-                    <tr>
-                        <th>Nama Sales Force</th>
-                        <th class="text-center">Total PS</th>
-                        <th class="text-center">Sudah QC</th>
-                        <th class="text-center">Paham</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @forelse($salesPerformance as $sf)
+        <div class="billing-interactive-layout">
+            <div class="donut-wrapper">
+                <canvas id="agencyCallChart" class="ag-call-donut" width="152" height="152"></canvas>
+                <div class="donut-center-label">
+                    <strong>{{ $totalCalls }}</strong>
+                    <span>Total Call</span>
+                </div>
+            </div>
+
+            <div class="billing-legend-list">
+                @forelse($callStatsNormalized as $idx => $cs)
                     @php
-                    $sfPct = $sf->total_ps > 0 ? round(($sf->sudah_qc / $sf->total_ps) * 100) : 0;
+                        $dotCls  = $idx === 0 ? 'dot-green' : ($idx === 1 ? 'dot-amber' : 'dot-blue');
+                        $progCls = $idx === 0 ? '' : ($idx === 1 ? 'progress-amber' : 'progress-blue');
                     @endphp
-                    <tr
-                        class="sf-selectable-row"
-                        data-sf-filter="{{ mb_strtolower($sf->name) }}"
-                        data-sf-display="{{ $sf->name }}"
-                        title="Klik untuk menyaring pelanggan milik {{ $sf->name }}">
-                        <td>
-                            <strong class="cell-primary">{{ $sf->name }}</strong>
-                            <div class="mini-progress-track">
-                                <div class="mini-progress-fill js-bar" data-width="{{ $sfPct }}"></div>
-                            </div>
-                        </td>
-                        <td class="text-center">{{ $sf->total_ps }}</td>
-                        <td class="text-center">{{ $sf->sudah_qc }} <small class="muted-pct">({{ $sfPct }}%)</small></td>
-                        <td class="text-center">
-                            <span class="badge-paham">{{ (int) $sf->paham }}</span>
-                        </td>
-                    </tr>
-                    @empty
-                    <tr>
-                        <td colspan="4" class="empty-state-cell">Belum ada data Sales Force pada Agency ini.</td>
-                    </tr>
-                    @endforelse
-                </tbody>
-            </table>
+                    <div class="billing-legend-item">
+                        <div class="progress-meta">
+                            <span class="progress-name"><i class="legend-dot {{ $dotCls }}"></i>{{ $cs['label'] }}</span>
+                            <span class="progress-stat"><strong>{{ $cs['pct'] }}%</strong> <small>({{ $cs['count'] }})</small></span>
+                        </div>
+                        <progress class="native-progress {{ $progCls }}" value="{{ min(100, max(0, $cs['pct'])) }}" max="100"></progress>
+                    </div>
+                @empty
+                    <div class="empty-state">Belum ada riwayat panggilan tercatat.</div>
+                @endforelse
+            </div>
         </div>
     </section>
 </div>
 
-{{-- Slide-Over Quick Preview Drawer --}}
-<div class="drawer-backdrop" id="customerDrawerBackdrop" hidden></div>
-<aside class="customer-drawer" id="customerDrawer" aria-hidden="true">
-    <div class="drawer-header">
-        <div>
-            <span class="profile-card-badge">Pratinjau Pelanggan PS</span>
-            <h3 id="drawerCustName">-</h3>
+{{-- 4. DAFTAR KERJA PANGGILAN QC (FULL WIDTH) --}}
+<section class="card table-card">
+    <div class="card-header">
+        <div class="card-title-wrap">
+            <span class="title-accent"></span>
+            <div>
+                <h2>Daftar Kerja Panggilan QC</h2>
+                <p>Klik baris Sales Force pada tabel di bawah untuk menyaring antrean</p>
+            </div>
         </div>
-        <button type="button" class="qc-modal-close" id="closeDrawerBtn" aria-label="Tutup">&times;</button>
+        @if(\Illuminate\Support\Facades\Route::has('agency.customers.index'))
+            <a href="{{ route('agency.customers.index') }}" class="btn btn-sm btn-outline">Lihat Semua</a>
+        @endif
     </div>
 
-    <div class="drawer-body">
-        <div class="drawer-phone-card">
-            <div>
-                <small>Nomor HP Utama</small>
-                <strong id="drawerCustMsisdn">-</strong>
-            </div>
-            <button type="button" class="btn-outline-sm" id="drawerCopyPhoneBtn">Salin Nomor</button>
+    <div class="ag-queue-toolbar">
+        <div class="ag-tab-group">
+            <a href="{{ url()->current() }}?tab=belum_qc&month={{ $selectedMonth }}" class="ag-tab-btn {{ $activeTab !== 'perlu_diedukasi' ? 'is-active' : '' }}">
+                Belum QC
+            </a>
+            <a href="{{ url()->current() }}?tab=perlu_diedukasi&month={{ $selectedMonth }}" class="ag-tab-btn {{ $activeTab === 'perlu_diedukasi' ? 'is-active' : '' }}">
+                Perlu Diedukasi / Follow Up
+            </a>
         </div>
 
-        <dl class="profile-meta-list">
-            <div>
-                <dt>Service ID</dt>
-                <dd id="drawerCustSid">-</dd>
-            </div>
-            <div>
-                <dt>Paket & Harga Bulanan</dt>
-                <dd id="drawerCustPaket">-</dd>
-            </div>
-            <div>
-                <dt>Tanggal PS</dt>
-                <dd id="drawerCustPs">-</dd>
-            </div>
-            <div>
-                <dt>Sales Force</dt>
-                <dd id="drawerCustSf">-</dd>
-            </div>
-            <div>
-                <dt>Alamat Pemasangan</dt>
-                <dd id="drawerCustAlamat">-</dd>
-            </div>
-            <div>
-                <dt>Catatan Terakhir</dt>
-                <dd id="drawerCustNotes">-</dd>
-            </div>
-        </dl>
+        <div class="table-search-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input type="text" id="agQueueSearch" placeholder="Cari nama, MSISDN, SF...">
+        </div>
     </div>
 
-    <div class="drawer-footer">
-        <button type="button" class="btn-secondary" id="cancelDrawerBtn">Tutup</button>
-        <a href="#" class="btn-primary-red" id="drawerQcLink">Mulai Input Checklist QC &rarr;</a>
+    <div class="table-responsive">
+        <table class="data-table" id="agQueueTable">
+            <thead>
+                <tr>
+                    <th>Pelanggan / Service ID</th>
+                    <th>No. HP Utama</th>
+                    <th>Tanggal PS</th>
+                    <th>Sales Force</th>
+                    <th class="text-right">Aksi</th>
+                </tr>
+            </thead>
+            <tbody>
+                @forelse($queueList as $qItem)
+                    @php
+                        $custName = data_get($qItem, 'nama_pelanggan') ?? data_get($qItem, 'customer_name') ?? data_get($qItem, 'name', '-');
+                        $sid      = data_get($qItem, 'service_id') ?? data_get($qItem, 'sid');
+                        $phone    = data_get($qItem, 'no_hp_utama') ?? data_get($qItem, 'no_hp') ?? data_get($qItem, 'msisdn') ?? data_get($qItem, 'phone', '');
+                        $sfName   = data_get($qItem, 'nama_sf') ?? data_get($qItem, 'sales_name') ?: 'Tanpa SF';
+                        $psDate   = data_get($qItem, 'tanggal_ps') ?? data_get($qItem, 'ps_date');
+                    @endphp
+                    <tr data-sf="{{ strtolower($sfName) }}">
+                        <td>
+                            <div class="customer-cell-inline">
+                                <strong>{{ $custName }}</strong>
+                                @if($sid)
+                                    <span class="sid-pill">
+                                        <span class="sid-pill-prefix">SID</span>
+                                        <span class="sid-pill-code">{{ $sid }}</span>
+                                    </span>
+                                @endif
+                            </div>
+                        </td>
+                        <td>
+                            @if($phone)
+                                <button type="button" class="phone-copy-inline ag-copy-btn" data-copy="{{ $phone }}">{{ $phone }}</button>
+                            @else
+                                <span class="muted">-</span>
+                            @endif
+                        </td>
+                        <td>{{ $psDate ? \Carbon\Carbon::parse($psDate)->format('d M Y') : '-' }}</td>
+                        <td>{{ $sfName }}</td>
+                        <td class="text-right">
+                            @if(\Illuminate\Support\Facades\Route::has('agency.customers.qc.edit'))
+                                <a href="{{ route('agency.customers.qc.edit', data_get($qItem, 'id')) }}" class="btn btn-sm btn-primary">Input QC &rsaquo;</a>
+                            @endif
+                        </td>
+                    </tr>
+                @empty
+                    <tr>
+                        <td colspan="5" class="empty-cell">Tidak ada antrean panggilan QC pada kategori ini.</td>
+                    </tr>
+                @endforelse
+            </tbody>
+        </table>
     </div>
-</aside>
+</section>
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+{{-- 5. PERFORMA TIM SALES FORCE (FULL WIDTH) --}}
+<section class="card table-card">
+    <div class="card-header">
+        <div class="card-title-wrap">
+            <span class="title-accent"></span>
+            <div>
+                <h2>Performa Tim Sales Force</h2>
+                <p>Klik baris Sales Force untuk memfilter daftar panggilan QC di atas</p>
+            </div>
+        </div>
+        <span class="badge badge-neutral">{{ $sfList->count() }} Sales</span>
+    </div>
+
+    <div class="table-responsive">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Peringkat</th>
+                    <th>Nama Sales Force</th>
+                    <th>Pelanggan PS</th>
+                    <th>QC Complete</th>
+                    <th>Paham Billing</th>
+                    <th class="text-right">Penyelesaian</th>
+                </tr>
+            </thead>
+            <tbody>
+                @forelse($sfList as $idx => $sf)
+                    @php
+                        $sfLabel = data_get($sf, 'nama_sf') ?: 'Tanpa SF';
+                        $sfTot   = (int) data_get($sf, 'total', 0);
+                        $sfDone  = (int) data_get($sf, 'sudah_qc', 0);
+                        $sfPct   = $sfTot > 0 ? round(($sfDone / $sfTot) * 100) : 0;
+                        $rankCls = $idx === 0 ? 'rank-1' : ($idx === 1 ? 'rank-2' : ($idx === 2 ? 'rank-3' : 'rank-default'));
+                    @endphp
+                    <tr class="ag-sf-row" data-sf-target="{{ strtolower($sfLabel) }}">
+                        <td><span class="rank-badge {{ $rankCls }}">{{ $idx + 1 }}</span></td>
+                        <td><strong>{{ $sfLabel }}</strong></td>
+                        <td><strong>{{ number_format($sfTot) }}</strong></td>
+                        <td><span class="badge badge-success">{{ number_format($sfDone) }}</span></td>
+                        <td><span class="badge badge-info">{{ number_format((int) data_get($sf, 'paham_billing', 0)) }}</span></td>
+                        <td class="text-right">
+                            <div class="inline-bar-cell">
+                                <progress class="native-progress mini-progress" value="{{ $sfPct }}" max="100"></progress>
+                                <strong>{{ $sfPct }}%</strong>
+                            </div>
+                        </td>
+                    </tr>
+                @empty
+                    <tr>
+                        <td colspan="6" class="empty-cell">Belum ada data Sales Force untuk ditampilkan.</td>
+                    </tr>
+                @endforelse
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<script type="application/json" id="agencyChartPayload">
+{!! json_encode([
+    'trendLabels' => array_values((array) $trendLabels),
+    'trendPs'     => array_values((array) $trendPs),
+    'trendQc'     => array_values((array) $trendQc),
+    'callLabels'  => $callStatsNormalized->pluck('label')->values()->all(),
+    'callCounts'  => $callStatsNormalized->pluck('count')->values()->all(),
+]) !!}
+</script>
+
+@push('scripts')
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script>
-    // 1. Progress bar SF
-    document.querySelectorAll('.js-bar[data-width]').forEach((el) => {
-        el.style.width = `${el.dataset.width}%`;
-    });
+    document.addEventListener('DOMContentLoaded', function () {
+        const payloadEl = document.getElementById('agencyChartPayload');
+        const payload = payloadEl ? JSON.parse(payloadEl.textContent || '{}') : {};
 
-    // 2. State Management untuk Tab, Pencarian, dan Cross-Filter SF
-    let activeSfKey = '';
-    let activeSfDisplay = '';
-
-    function switchWorklistTab(targetId) {
-        document.querySelectorAll('.mini-tab-btn').forEach((b) => {
-            b.classList.toggle('is-active', b.dataset.tabTarget === targetId);
-        });
-        ['tabPendingList', 'tabFollowUpList'].forEach((id) => {
-            const panel = document.getElementById(id);
-            if (panel) panel.hidden = (id !== targetId);
-        });
-    }
-
-    function applyWorklistFilters() {
-        const searchInput = document.getElementById('worklistSearchInput');
-        const keyword = (searchInput ? searchInput.value : '').trim().toLowerCase();
-
-        const filterBar = document.getElementById('activeSfFilterBar');
-        const filterNameEl = document.getElementById('activeSfFilterName');
-        if (filterBar && filterNameEl) {
-            filterBar.hidden = activeSfKey === '';
-            filterNameEl.textContent = activeSfDisplay;
-        }
-
-        document.querySelectorAll('.sf-selectable-row').forEach((row) => {
-            row.classList.toggle('is-selected-sf', activeSfKey !== '' && row.dataset.sfFilter === activeSfKey);
-        });
-
-        [{
-                bodyId: 'pendingTableBody',
-                badgeId: 'pendingCountBadge',
-                emptyId: 'pendingFilterEmptyRow'
-            },
-            {
-                bodyId: 'followUpTableBody',
-                badgeId: 'followUpCountBadge',
-                emptyId: 'followUpFilterEmptyRow'
-            }
-        ].forEach(({
-            bodyId,
-            badgeId,
-            emptyId
-        }) => {
-            const tbody = document.getElementById(bodyId);
-            if (!tbody) return;
-
-            const rows = tbody.querySelectorAll('tr.worklist-row');
-            let visibleCount = 0;
-
-            rows.forEach((row) => {
-                const matchSf = !activeSfKey || row.dataset.sf === activeSfKey;
-                const matchKeyword = !keyword || row.dataset.search.includes(keyword);
-                const show = matchSf && matchKeyword;
-                row.hidden = !show;
-                if (show) visibleCount += 1;
-            });
-
-            const badge = document.getElementById(badgeId);
-            if (badge) badge.textContent = visibleCount;
-
-            const emptyRow = document.getElementById(emptyId);
-            if (emptyRow) {
-                emptyRow.hidden = !(rows.length > 0 && visibleCount === 0);
-            }
-        });
-    }
-
-    document.querySelectorAll('.mini-tab-btn').forEach((btn) => {
-        btn.addEventListener('click', () => switchWorklistTab(btn.dataset.tabTarget));
-    });
-
-    const searchInputEl = document.getElementById('worklistSearchInput');
-    if (searchInputEl) {
-        searchInputEl.addEventListener('input', applyWorklistFilters);
-    }
-
-    document.querySelectorAll('.sf-selectable-row').forEach((row) => {
-        row.addEventListener('click', () => {
-            const clickedKey = row.dataset.sfFilter;
-            if (activeSfKey === clickedKey) {
-                activeSfKey = '';
-                activeSfDisplay = '';
-            } else {
-                activeSfKey = clickedKey;
-                activeSfDisplay = row.dataset.sfDisplay;
-            }
-            applyWorklistFilters();
-        });
-    });
-
-    const clearSfBtn = document.getElementById('clearSfFilterBtn');
-    if (clearSfBtn) {
-        clearSfBtn.addEventListener('click', () => {
-            activeSfKey = '';
-            activeSfDisplay = '';
-            applyWorklistFilters();
-        });
-    }
-
-    // 3. Interaksi Kartu KPI
-    document.querySelectorAll('.kpi-card--interactive').forEach((card) => {
-        function handleKpiActivate() {
-            const key = card.dataset.kpiKey;
-            const worklist = document.getElementById('worklistSection');
-
-            if (key === 'sudah_qc' && card.dataset.sudahQcUrl) {
-                window.location.href = card.dataset.sudahQcUrl;
-                return;
-            }
-
-            if (key === 'total') {
-                activeSfKey = '';
-                activeSfDisplay = '';
-                if (searchInputEl) searchInputEl.value = '';
-                applyWorklistFilters();
-                switchWorklistTab('tabPendingList');
-            } else if (key === 'belum_qc') {
-                switchWorklistTab('tabPendingList');
-            } else if (key === 'paham') {
-                switchWorklistTab('tabFollowUpList');
-            }
-
-            if (worklist) {
-                worklist.scrollIntoView({
-                    behavior: 'smooth',
-                    block: 'start'
-                });
-            }
-        }
-
-        card.addEventListener('click', handleKpiActivate);
-        card.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                handleKpiActivate();
-            }
-        });
-    });
-
-    // 4. Salin Nomor HP Sekali Klik
-    function copyTextWithFeedback(text, buttonEl, defaultLabel) {
-        if (!text || text === '-') return;
-        navigator.clipboard?.writeText(text).then(() => {
-            buttonEl.textContent = 'Tersalin!';
-            buttonEl.classList.add('is-copied');
-            setTimeout(() => {
-                buttonEl.textContent = defaultLabel;
-                buttonEl.classList.remove('is-copied');
-            }, 1400);
-        });
-    }
-
-    document.querySelectorAll('.btn-copy-msisdn').forEach((btn) => {
-        btn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            copyTextWithFeedback(btn.dataset.copy, btn, 'Salin');
-        });
-    });
-
-    // 5. Slide-Over Customer Preview Drawer
-    (function() {
-        const drawer = document.getElementById('customerDrawer');
-        const backdrop = document.getElementById('customerDrawerBackdrop');
-        const copyPhoneBtn = document.getElementById('drawerCopyPhoneBtn');
-        let currentDrawerPhone = '';
-
-        if (!drawer || !backdrop) return;
-
-        function openDrawer(trigger) {
-            currentDrawerPhone = trigger.dataset.msisdn || '-';
-            document.getElementById('drawerCustName').textContent = trigger.dataset.name || '-';
-            document.getElementById('drawerCustMsisdn').textContent = currentDrawerPhone;
-            document.getElementById('drawerCustSid').textContent = trigger.dataset.sid || '-';
-            document.getElementById('drawerCustPaket').textContent = `${trigger.dataset.paket || '-'} (${trigger.dataset.harga || '-'})`;
-            document.getElementById('drawerCustPs').textContent = trigger.dataset.ps || '-';
-            document.getElementById('drawerCustSf').textContent = trigger.dataset.sf || '-';
-            document.getElementById('drawerCustAlamat').textContent = trigger.dataset.alamat || '-';
-            document.getElementById('drawerCustNotes').textContent = trigger.dataset.notes || 'Belum ada catatan sebelumnya.';
-            document.getElementById('drawerQcLink').href = trigger.dataset.qcUrl || '#';
-
-            backdrop.hidden = false;
-            drawer.classList.add('is-open');
-            drawer.setAttribute('aria-hidden', 'false');
-        }
-
-        function closeDrawer() {
-            drawer.classList.remove('is-open');
-            drawer.setAttribute('aria-hidden', 'true');
-            backdrop.hidden = true;
-        }
-
-        document.querySelectorAll('.js-open-drawer').forEach((btn) => {
-            btn.addEventListener('click', () => openDrawer(btn));
-        });
-
-        document.getElementById('closeDrawerBtn')?.addEventListener('click', closeDrawer);
-        document.getElementById('cancelDrawerBtn')?.addEventListener('click', closeDrawer);
-        backdrop.addEventListener('click', closeDrawer);
-        document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && drawer.classList.contains('is-open')) closeDrawer();
-        });
-
-        copyPhoneBtn?.addEventListener('click', () => {
-            copyTextWithFeedback(currentDrawerPhone, copyPhoneBtn, 'Salin Nomor');
-        });
-    })();
-
-    // 6. Monthly Picker Popover
-    (function() {
-        const wrap = document.querySelector('.custom-datepicker-wrap');
-        const triggerBtn = document.getElementById('mpTriggerBtn');
-        const popover = document.getElementById('mpPopoverCard');
-        const form = document.getElementById('monthFilterForm');
-        const hiddenInput = document.getElementById('periodeHiddenInput');
-        const yearLabel = document.getElementById('mpYearLabel');
-        const monthButtons = document.querySelectorAll('.mp-month-btn');
-
-        if (!wrap || !triggerBtn || !popover || !yearLabel) return;
-
-        let viewYear = parseInt(yearLabel.dataset.year, 10);
-        const activeYear = yearLabel.dataset.activeYear;
-        const activeMonth = yearLabel.dataset.activeMonth;
-        const nowYear = yearLabel.dataset.nowYear;
-        const nowMonth = yearLabel.dataset.nowMonth;
-
-        function syncMonthState() {
-            yearLabel.textContent = viewYear;
-            monthButtons.forEach((btn) => {
-                const m = btn.dataset.month;
-                const isSelected = activeMonth !== '' && String(viewYear) === activeYear && m === activeMonth;
-                const isCurrent = String(viewYear) === nowYear && m === nowMonth;
-                btn.classList.toggle('is-selected', isSelected);
-                btn.classList.toggle('is-current', isCurrent && !isSelected);
-            });
-        }
-
-        triggerBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const willOpen = popover.hidden;
-            popover.hidden = !willOpen;
-            triggerBtn.setAttribute('aria-expanded', String(willOpen));
-            if (willOpen) syncMonthState();
-        });
-
-        document.getElementById('mpPrevYear').addEventListener('click', (e) => {
-            e.stopPropagation();
-            viewYear -= 1;
-            syncMonthState();
-        });
-
-        document.getElementById('mpNextYear').addEventListener('click', (e) => {
-            e.stopPropagation();
-            viewYear += 1;
-            syncMonthState();
-        });
-
-        monthButtons.forEach((btn) => {
-            btn.addEventListener('click', () => {
-                hiddenInput.value = `${viewYear}-${btn.dataset.month}`;
-                form.submit();
-            });
-        });
-
-        document.getElementById('mpAllPeriodBtn').addEventListener('click', () => {
-            hiddenInput.value = 'all';
-            form.submit();
-        });
-
-        document.getElementById('mpThisMonthBtn').addEventListener('click', () => {
-            hiddenInput.value = `${nowYear}-${nowMonth}`;
-            form.submit();
-        });
-
-        document.addEventListener('click', (e) => {
-            if (!wrap.contains(e.target)) {
-                popover.hidden = true;
-                triggerBtn.setAttribute('aria-expanded', 'false');
-            }
-        });
-
-        syncMonthState();
-    })();
-
-    // 7. Grafik Interaktif Chart.js
-    (function() {
-        if (typeof Chart === 'undefined') return;
-
-        Chart.defaults.font.family = "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
-        Chart.defaults.color = '#64748b';
-
-        const trendCanvas = document.getElementById('psVsQcTrendChart');
-        if (trendCanvas) {
-            const trendLabels = JSON.parse(trendCanvas.dataset.labels || '[]');
-            const trendPsData = JSON.parse(trendCanvas.dataset.ps || '[]');
-            const trendQcData = JSON.parse(trendCanvas.dataset.qc || '[]');
-            let trendChartInstance = null;
-
-            function renderTrendChart(chartType) {
-                if (trendChartInstance) trendChartInstance.destroy();
-                const isLine = chartType === 'line';
-
-                trendChartInstance = new Chart(trendCanvas, {
-                    type: chartType,
+        const trendCanvas = document.getElementById('agencyTrendChart');
+        let trendChart = null;
+        if (trendCanvas && typeof Chart !== 'undefined') {
+            function renderTrend(type) {
+                if (trendChart) trendChart.destroy();
+                trendChart = new Chart(trendCanvas, {
+                    type: type,
                     data: {
-                        labels: trendLabels,
-                        datasets: [{
-                                label: 'Pelanggan PS',
-                                data: trendPsData,
-                                backgroundColor: isLine ? 'rgba(225, 29, 46, 0.14)' : 'rgba(225, 29, 46, 0.85)',
+                        labels: payload.trendLabels || [],
+                        datasets: [
+                            {
+                                label: 'PS',
+                                data: payload.trendPs || [],
+                                backgroundColor: '#e11d2e',
                                 borderColor: '#e11d2e',
-                                borderWidth: isLine ? 2.5 : 0,
-                                fill: isLine,
-                                tension: 0.35,
-                                pointRadius: isLine ? 3.5 : 0,
-                                pointHoverRadius: 5,
                                 borderRadius: 6,
-                                maxBarThickness: 22,
+                                tension: 0.3
                             },
                             {
-                                label: 'Selesai QC',
-                                data: trendQcData,
-                                backgroundColor: isLine ? 'rgba(37, 99, 235, 0.14)' : 'rgba(37, 99, 235, 0.85)',
+                                label: 'QC',
+                                data: payload.trendQc || [],
+                                backgroundColor: '#2563eb',
                                 borderColor: '#2563eb',
-                                borderWidth: isLine ? 2.5 : 0,
-                                fill: isLine,
-                                tension: 0.35,
-                                pointRadius: isLine ? 3.5 : 0,
-                                pointHoverRadius: 5,
                                 borderRadius: 6,
-                                maxBarThickness: 22,
+                                tension: 0.3
                             }
                         ]
                     },
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
-                        interaction: {
-                            mode: 'index',
-                            intersect: false
-                        },
-                        plugins: {
-                            legend: {
-                                display: false
-                            },
-                            tooltip: {
-                                backgroundColor: '#0f172a',
-                                padding: 10,
-                                cornerRadius: 10,
-                            }
-                        },
                         scales: {
-                            x: {
-                                grid: {
-                                    display: false
-                                },
-                                ticks: {
-                                    maxRotation: 0,
-                                    autoSkip: true,
-                                    maxTicksLimit: 12,
-                                    font: {
-                                        size: 11,
-                                        weight: '600'
-                                    }
-                                }
-                            },
-                            y: {
-                                beginAtZero: true,
-                                border: {
-                                    display: false
-                                },
-                                grid: {
-                                    color: '#f1f5f9'
-                                },
-                                ticks: {
-                                    precision: 0,
-                                    font: {
-                                        size: 11
-                                    }
-                                }
-                            }
+                            y: { beginAtZero: true, ticks: { precision: 0 } }
                         }
                     }
                 });
             }
+            renderTrend('bar');
 
-            renderTrendChart('bar');
-
-            document.querySelectorAll('.chart-switch-btn').forEach((btn) => {
-                btn.addEventListener('click', () => {
-                    document.querySelectorAll('.chart-switch-btn').forEach((b) => b.classList.remove('is-active'));
-                    btn.classList.add('is-active');
-                    renderTrendChart(btn.dataset.chartType);
+            document.querySelectorAll('[data-chart-type]').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    document.querySelectorAll('[data-chart-type]').forEach(b => b.classList.remove('is-active'));
+                    this.classList.add('is-active');
+                    renderTrend(this.dataset.chartType);
                 });
             });
         }
 
-        const donutCanvas = document.getElementById('callStatusDonutChart');
-        if (donutCanvas) {
-            const statusLabels = JSON.parse(donutCanvas.dataset.labels || '[]');
-            const statusData = JSON.parse(donutCanvas.dataset.values || '[]');
-            const totalCalls = statusData.reduce((acc, n) => acc + n, 0);
-            const centerValEl = document.getElementById('donutCenterValue');
-            const centerLblEl = document.getElementById('donutCenterLabel');
-
-            const colorPalette = ['#16a34a', '#f59e0b', '#e11d2e', '#2563eb', '#64748b'];
-
-            function setDonutCenter(idx) {
-                if (!centerValEl || !centerLblEl) return;
-                if (idx === null || idx === undefined) {
-                    centerValEl.textContent = totalCalls;
-                    centerLblEl.textContent = 'Total Call';
-                } else {
-                    const count = statusData[idx];
-                    const pct = totalCalls > 0 ? Math.round((count / totalCalls) * 100) : 0;
-                    centerValEl.textContent = `${pct}%`;
-                    centerLblEl.textContent = statusLabels[idx];
-                }
-            }
-
-            const donutChart = new Chart(donutCanvas, {
+        const callCanvas = document.getElementById('agencyCallChart');
+        if (callCanvas && typeof Chart !== 'undefined') {
+            const counts = payload.callCounts || [];
+            const hasCalls = counts.reduce((a, b) => a + b, 0) > 0;
+            new Chart(callCanvas, {
                 type: 'doughnut',
                 data: {
-                    labels: statusLabels,
+                    labels: payload.callLabels || ['Belum Dihubungi'],
                     datasets: [{
-                        data: statusData,
-                        backgroundColor: statusLabels.map((_, idx) => colorPalette[idx % colorPalette.length]),
-                        borderWidth: 2,
-                        borderColor: '#ffffff',
-                        hoverOffset: 5,
+                        data: hasCalls ? counts : [1],
+                        backgroundColor: hasCalls ? ['#16a34a', '#f59e0b', '#2563eb', '#e11d2e'] : ['#e2e8f0'],
+                        borderWidth: 0
                     }]
                 },
                 options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
                     cutout: '70%',
-                    onHover: (_, elements) => {
-                        setDonutCenter(elements.length ? elements[0].index : null);
-                    },
+                    responsive: true,
+                    maintainAspectRatio: true,
                     plugins: {
-                        legend: {
-                            display: false
-                        },
-                        tooltip: {
-                            backgroundColor: '#0f172a',
-                            padding: 10,
-                            cornerRadius: 10,
-                        }
+                        legend: { display: false },
+                        tooltip: { enabled: hasCalls }
                     }
                 }
             });
-
-            const legendContainer = document.getElementById('callStatusLegend');
-            if (legendContainer) {
-                statusLabels.forEach((label, idx) => {
-                    const count = statusData[idx];
-                    const pct = totalCalls > 0 ? Math.round((count / totalCalls) * 100) : 0;
-                    const color = colorPalette[idx % colorPalette.length];
-
-                    const li = document.createElement('li');
-                    li.className = 'donut-legend-interactive';
-                    li.innerHTML = `
-                        <span class="donut-legend-left">
-                            <i style="background:${color}"></i>
-                            <span>${label}</span>
-                        </span>
-                        <strong>${count} <small>(${pct}%)</small></strong>
-                    `;
-
-                    li.addEventListener('mouseenter', () => {
-                        setDonutCenter(idx);
-                        donutChart.setActiveElements([{
-                            datasetIndex: 0,
-                            index: idx
-                        }]);
-                        donutChart.update();
-                    });
-                    li.addEventListener('mouseleave', () => {
-                        setDonutCenter(null);
-                        donutChart.setActiveElements([]);
-                        donutChart.update();
-                    });
-
-                    legendContainer.appendChild(li);
-                });
-            }
         }
-    })();
+
+        document.querySelectorAll('.ag-copy-btn').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                const val = this.dataset.copy || '';
+                navigator.clipboard?.writeText(val);
+                this.textContent = 'Tersalin';
+                this.classList.add('is-copied');
+                setTimeout(() => {
+                    this.textContent = val;
+                    this.classList.remove('is-copied');
+                }, 1200);
+            });
+        });
+
+        const queueInput = document.getElementById('agQueueSearch');
+        const queueRows = document.querySelectorAll('#agQueueTable tbody tr');
+        if (queueInput) {
+            queueInput.addEventListener('input', function () {
+                const q = this.value.toLowerCase().trim();
+                queueRows.forEach(function (row) {
+                    if (row.children.length === 1) return;
+                    row.style.display = row.textContent.toLowerCase().includes(q) ? '' : 'none';
+                });
+            });
+        }
+
+        let activeSf = '';
+        document.querySelectorAll('.ag-sf-row').forEach(function (sfRow) {
+            sfRow.addEventListener('click', function () {
+                const target = this.dataset.sfTarget || '';
+                document.querySelectorAll('.ag-sf-row').forEach(r => r.classList.remove('is-selected'));
+                activeSf = (activeSf === target) ? '' : target;
+                if (activeSf) this.classList.add('is-selected');
+                queueRows.forEach(function (row) {
+                    if (row.children.length === 1) return;
+                    row.style.display = (!activeSf || row.dataset.sf === activeSf) ? '' : 'none';
+                });
+            });
+        });
+    });
 </script>
+@endpush
 @endsection

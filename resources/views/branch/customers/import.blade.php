@@ -1,4 +1,4 @@
-@extends('layouts.branch')
+@extends('layouts.workspace')
 
 @section('title', 'Import Data Pelanggan')
 @section('breadcrumb', 'Import Excel')
