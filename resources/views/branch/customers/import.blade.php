@@ -33,6 +33,7 @@
         height: 100%;
         opacity: 0;
         cursor: pointer;
+        z-index: 2;
     }
 
     .import-dropzone__icon {
@@ -64,6 +65,7 @@
     .import-dropzone__hint {
         font-size: 0.82rem;
         color: #64748b;
+        pointer-events: none;
     }
 
     .import-file-pill {
@@ -349,6 +351,9 @@
         const form = document.getElementById('branch-import-form');
         const submitBtn = document.getElementById('btn-submit-import');
 
+        const ALLOWED_EXTENSIONS = ['xlsx', 'xls', 'csv'];
+        const MAX_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+
         const formatBytes = (bytes) => {
             if (bytes < 1024) return bytes + ' B';
             if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
@@ -375,24 +380,77 @@
             if (asideMeta) asideMeta.textContent = `Ukuran: ${sizeText} • Siap diunggah`;
         };
 
-        fileInput.addEventListener('change', syncFileState);
+        const handleSelectedFile = (file) => {
+            if (!file) return;
 
-        resetBtn.addEventListener('click', () => {
+            const ext = file.name.split('.').pop().toLowerCase();
+            if (!ALLOWED_EXTENSIONS.includes(ext)) {
+                alert('Format file tidak didukung. Harap gunakan file .xlsx, .xls, atau .csv.');
+                fileInput.value = '';
+                syncFileState();
+                return;
+            }
+
+            if (file.size > MAX_SIZE_BYTES) {
+                alert('Ukuran file melebihi batas maksimal 10 MB.');
+                fileInput.value = '';
+                syncFileState();
+                return;
+            }
+
+            const dataTransfer = new DataTransfer();
+            dataTransfer.items.add(file);
+            fileInput.files = dataTransfer.files;
+            syncFileState();
+        };
+
+        fileInput.addEventListener('change', () => {
+            if (fileInput.files && fileInput.files[0]) {
+                handleSelectedFile(fileInput.files[0]);
+            } else {
+                syncFileState();
+            }
+        });
+
+        resetBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
             fileInput.value = '';
             syncFileState();
+        });
+
+        // Cegah browser membuka/mengunduh file jika user tidak sengaja drop di luar kotak
+        ['dragover', 'drop'].forEach((evt) => {
+            window.addEventListener(evt, (e) => {
+                e.preventDefault();
+            });
         });
 
         ['dragenter', 'dragover'].forEach((evt) => {
             dropzone.addEventListener(evt, (e) => {
                 e.preventDefault();
+                e.stopPropagation();
                 dropzone.classList.add('is-dragover');
             });
         });
 
-        ['dragleave', 'drop'].forEach((evt) => {
-            dropzone.addEventListener(evt, () => {
+        ['dragleave', 'dragend'].forEach((evt) => {
+            dropzone.addEventListener(evt, (e) => {
+                e.preventDefault();
+                e.stopPropagation();
                 dropzone.classList.remove('is-dragover');
             });
+        });
+
+        dropzone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dropzone.classList.remove('is-dragover');
+
+            const droppedFiles = e.dataTransfer && e.dataTransfer.files;
+            if (droppedFiles && droppedFiles.length > 0) {
+                handleSelectedFile(droppedFiles[0]);
+            }
         });
 
         form.addEventListener('submit', () => {
