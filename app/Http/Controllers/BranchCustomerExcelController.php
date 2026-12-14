@@ -139,9 +139,8 @@ class BranchCustomerExcelController extends Controller
             }
         }
 
-        // Cache lookup Agency & Sales
-        $agencies = Agency::where('is_active', true)
-            ->get()
+        // Cache lookup Agency & Sales pada cabang aktif
+        $agencies = Agency::all()
             ->keyBy(fn ($a) => strtolower(trim($a->name)));
 
         $salesByCode = Sale::where('branch_id', $branchId)
@@ -149,6 +148,8 @@ class BranchCustomerExcelController extends Controller
             ->keyBy(fn ($s) => strtoupper(trim($s->kode_sf)));
 
         $importedCount = 0;
+        $duplicateCount = 0;
+        $newSalesCount = 0;
         $rowErrors = [];
 
         // Mulai baca data dari baris tepat setelah header ($headerRow + 1)
@@ -176,9 +177,14 @@ class BranchCustomerExcelController extends Controller
                 continue;
             }
 
-            // Validasi BRANCH jika diisi di Excel harus sesuai cabang admin login
+            // Validasi BRANCH secara fleksibel (misal: "WITEL BENGKULU" tetap cocok dengan "Bengkulu")
             $excelBranch = strtolower($getVal('BRANCH'));
-            if ($excelBranch !== '' && $branchName !== '' && $excelBranch !== $branchName) {
+            if (
+                $excelBranch !== '' &&
+                $branchName !== '' &&
+                !str_contains($excelBranch, $branchName) &&
+                !str_contains($branchName, $excelBranch)
+            ) {
                 $rowErrors[] = "Baris {$row}: Branch '{$getVal('BRANCH')}' tidak sesuai dengan cabang Anda ({$user->branch?->name}).";
                 continue;
             }
@@ -189,33 +195,29 @@ class BranchCustomerExcelController extends Controller
                 ->exists();
 
             if ($exists) {
-                $rowErrors[] = "Baris {$row}: SERVICE_ID ({$serviceIdRaw}) atau ORDER_ID ({$orderId}) sudah terdaftar.";
+                $duplicateCount++;
                 continue;
             }
 
-            // Lookup Agency
+            // Lookup Agency (otomatis daftarkan jika agency dari Excel belum ada di master)
             $agencyId = null;
-            $agencyName = strtolower($getVal('AGENCY'));
-            if ($agencyName !== '') {
-                if (!isset($agencies[$agencyName])) {
-                    $rowErrors[] = "Baris {$row}: Agency '{$getVal('AGENCY')}' tidak ditemukan atau nonaktif.";
-                    continue;
+            $rawAgencyName = $getVal('AGENCY');
+            $agencyKey = strtolower($rawAgencyName);
+            if ($agencyKey !== '') {
+                if (!isset($agencies[$agencyKey])) {
+                    $newAgency = Agency::create([
+                        'name' => $rawAgencyName,
+                        'is_active' => true,
+                        'created_by' => $user->name,
+                        'updated_by' => $user->name,
+                    ]);
+                    $agencies[$agencyKey] = $newAgency;
                 }
-                $agencyId = $agencies[$agencyName]->id;
+                $agencyId = $agencies[$agencyKey]->id;
             }
 
-            // Lookup Sales
-            $kodeSf = null;
-            $namaSf = null;
             $excelKodeSf = strtoupper($getVal('KODE_SF'));
-            if ($excelKodeSf !== '') {
-                if (!isset($salesByCode[$excelKodeSf])) {
-                    $rowErrors[] = "Baris {$row}: Kode SF '{$excelKodeSf}' tidak terdaftar pada cabang Anda.";
-                    continue;
-                }
-                $kodeSf = $salesByCode[$excelKodeSf]->kode_sf;
-                $namaSf = $salesByCode[$excelKodeSf]->nama_sf;
-            }
+            $excelNamaSf = $getVal('NAMA_SF');
 
             // Format Nomor HP (jaga angka 0 di depan)
             $noHp = preg_replace('/[^0-9+]/', '', $getVal('NO_HP_UTAMA'));
@@ -227,19 +229,53 @@ class BranchCustomerExcelController extends Controller
             $tanggalBayar = $this->parseExcelDate($sheet, $headerMap['TANGGAL_MULAI_BAYAR_TAGIHAN'] ?? null, $row);
 
             DB::transaction(function () use (
+                &$salesByCode,
+                &$newSalesCount,
+                $excelKodeSf,
+                $excelNamaSf,
                 $serviceIdRaw,
                 $orderId,
                 $branchId,
                 $agencyId,
                 $getVal,
-                $kodeSf,
-                $namaSf,
                 $namaPelanggan,
                 $noHp,
                 $tanggalPs,
                 $tanggalBayar,
                 $user
             ) {
+                $kodeSf = null;
+                $namaSf = null;
+
+                // Auto-sync Kode SF ke tabel master sales
+                if ($excelKodeSf !== '') {
+                    if (!isset($salesByCode[$excelKodeSf])) {
+                        $sale = Sale::firstOrCreate(
+                            ['kode_sf' => $excelKodeSf],
+                            [
+                                'nama_sf' => $excelNamaSf !== '' ? $excelNamaSf : $excelKodeSf,
+                                'branch_id' => $branchId,
+                                'created_by' => $user->name,
+                                'updated_by' => $user->name,
+                            ]
+                        );
+
+                        if ($sale->wasRecentlyCreated) {
+                            $newSalesCount++;
+                        }
+
+                        $salesByCode[$excelKodeSf] = $sale;
+                    } elseif (empty($salesByCode[$excelKodeSf]->nama_sf) && $excelNamaSf !== '') {
+                        $salesByCode[$excelKodeSf]->update([
+                            'nama_sf' => $excelNamaSf,
+                            'updated_by' => $user->name,
+                        ]);
+                    }
+
+                    $kodeSf = $salesByCode[$excelKodeSf]->kode_sf;
+                    $namaSf = $salesByCode[$excelKodeSf]->nama_sf ?: ($excelNamaSf !== '' ? $excelNamaSf : null);
+                }
+
                 $customer = Customer::create([
                     'service_id' => (int) $serviceIdRaw,
                     'order_id' => $orderId,
@@ -278,9 +314,19 @@ class BranchCustomerExcelController extends Controller
             return back()->with('import_errors', $rowErrors);
         }
 
+        $message = "Berhasil mengimpor {$importedCount} data pelanggan";
+        if ($newSalesCount > 0) {
+            $message .= " dan mendaftarkan {$newSalesCount} Kode SF baru";
+        }
+        $message .= '.';
+
+        if ($duplicateCount > 0) {
+            $message .= " ({$duplicateCount} baris dilewati karena SERVICE_ID/ORDER_ID sudah terdaftar).";
+        }
+
         $redirect = redirect()
             ->route('branch.dashboard')
-            ->with('success', "Berhasil mengimpor {$importedCount} data pelanggan.");
+            ->with('success', $message);
 
         if (!empty($rowErrors)) {
             $redirect->with('import_errors', $rowErrors);
