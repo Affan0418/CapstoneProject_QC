@@ -307,6 +307,8 @@
         </div>
     </div>
 
+    @include('partials.import-notification')
+
     <script>
         document.addEventListener('DOMContentLoaded', function() {
             // =========================================================

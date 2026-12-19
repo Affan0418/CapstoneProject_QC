@@ -6,27 +6,37 @@
 @section('content')
 @php
 $userName = auth()->user()->name ?? 'Admin Region';
+$fmtPct = fn (float $val): string => rtrim(rtrim(number_format($val, 1, ',', '.'), '0'), ',');
 
 $total = (int) ($totalPelanggan ?? $totalCustomers ?? data_get($stats ?? null, 'total', 0));
 $selesai = (int) ($qcSelesai ?? $sudahQc ?? $completedQc ?? data_get($stats ?? null, 'sudah_qc', 0));
 $inProgress = (int) ($qcInProgress ?? $inProgressQc ?? data_get($stats ?? null, 'in_progress', 0));
 $belum = (int) ($belumDihubungi ?? $belumQc ?? $pendingQc ?? max(0, $total - $selesai - $inProgress));
 
-$pctSelesai = $total > 0 ? round(($selesai / $total) * 100) : 0;
-$pctInProgress = $total > 0 ? round(($inProgress / $total) * 100) : 0;
-$pctBelum = $total > 0 ? round(($belum / $total) * 100) : 0;
+$pctSelesai = $total > 0 ? round(($selesai / $total) * 100, 1) : 0.0;
+$pctInProgress = $total > 0 ? round(($inProgress / $total) * 100, 1) : 0.0;
+$pctBelum = $total > 0 ? round(($belum / $total) * 100, 1) : 0.0;
 
 $paham = (int) ($pahamBilling ?? data_get($billingStats ?? null, 'paham', 0));
 $perluEdukasi = (int) ($perluDiedukasi ?? data_get($billingStats ?? null, 'perlu_diedukasi', 0));
 $belumBilling = max(0, $total - $paham - $perluEdukasi);
 
-$pctPaham = $total > 0 ? round(($paham / $total) * 100) : 0;
-$pctEdukasi = $total > 0 ? round(($perluEdukasi / $total) * 100) : 0;
-$pctBelumBill = $total > 0 ? round(($belumBilling / $total) * 100) : 0;
+$pctPaham = $total > 0 ? round(($paham / $total) * 100, 1) : 0.0;
+$pctEdukasi = $total > 0 ? round(($perluEdukasi / $total) * 100, 1) : 0.0;
+$pctBelumBill = $total > 0 ? round(($belumBilling / $total) * 100, 1) : 0.0;
 
-$selectedBranch = (string) request('branch_id', $branchId ?? '');
-$selectedAgency = (string) request('agency_id', $agencyId ?? '');
-$selectedMonth = (string) request('month', request('periode', $selectedPeriod ?? 'all'));
+$selectedBranch = (string) ($branchId ?? '');
+$selectedAgency = (string) ($agencyId ?? '');
+$selectedMonth = (string) ($selectedPeriod ?? 'all');
+$initSalesSearch = (string) ($salesSearch ?? '');
+$initSalesSort = (string) ($salesSort ?? 'total_desc');
+
+$scopeBranchLabel = $selectedBranchName ?? 'Semua Branch (Sumbagsel)';
+$scopeAgencyLabel = $selectedAgencyName ?? 'Semua Agency';
+$scopePeriodLabel = $selectedPeriodLabel ?? 'Semua Periode';
+$heroScopeBadge = $selectedBranchName ? $selectedBranchName . ' • Region Sumbagsel' : 'Telkomsel Region Sumbagsel';
+$heroScopeText = $selectedBranchName ? $selectedBranchName . ' (Region Sumbagsel)' : 'Telkomsel Region Sumbagsel';
+$isFilterActive = (bool) ($hasActiveFilter ?? ($selectedBranch !== '' || $selectedAgency !== '' || $selectedMonth !== 'all'));
 
 $branchList = collect($branches ?? []);
 $agencyList = collect($agencies ?? []);
@@ -34,40 +44,77 @@ $monthOptions = collect($periods ?? $months ?? []);
 
 $branchProgressList = collect($branchStats ?? $branchProgress ?? $branchSummary ?? []);
 if ($branchProgressList->isEmpty() && $branchList->isNotEmpty()) {
-$branchProgressList = $branchList->map(function ($b, $key) {
-$id = is_scalar($b) ? (string) $key : (string) data_get($b, 'id', $key);
-$name = is_scalar($b)
-? (string) $b
-: (data_get($b, 'name') ?? data_get($b, 'branch_name') ?? data_get($b, 'nama_branch') ?? data_get($b, 'nama', '-'));
-return (object) [
-'id' => $id,
-'name' => $name,
-'total' => (int) data_get($b, 'total', 0),
-'sudah_qc' => (int) data_get($b, 'sudah_qc', 0),
-'percentage' => (int) data_get($b, 'percentage', 0),
-];
-})->values();
+    $branchProgressList = $branchList->map(function ($b, $key) {
+        $id = is_scalar($b) ? (string) $key : (string) data_get($b, 'id', $key);
+        $name = is_scalar($b) ? (string) $b : (data_get($b, 'name') ?? data_get($b, 'branch_name') ?? data_get($b, 'nama_branch') ?? data_get($b, 'nama', '-'));
+        return (object) [
+            'id' => $id,
+            'name' => $name,
+            'total' => (int) data_get($b, 'total', 0),
+            'sudah_qc' => (int) data_get($b, 'sudah_qc', 0),
+            'percentage' => (float) data_get($b, 'percentage', 0),
+        ];
+    })->values();
 }
 
-$agencyPerfList = collect($agencyPerformance ?? $agencyStats ?? []);
-$salesPerfList = collect($salesPerformance ?? $salesStats ?? []);
+$agencyPayload = $agencyPerformancePayload ?? collect($agencyPerformance ?? $agencyStats ?? [])->map(function ($a) {
+    $t = (int) data_get($a, 'total', 0);
+    $d = (int) data_get($a, 'sudah_qc', 0);
+    $e = (int) data_get($a, 'perlu_edukasi', 0);
+    return [
+        'id' => (int) data_get($a, 'id', 0),
+        'name' => (string) (data_get($a, 'name') ?? data_get($a, 'agency_name', '-')),
+        'branch_name' => (string) data_get($a, 'branch_name', '-'),
+        'is_active' => (bool) data_get($a, 'is_active', true),
+        'total' => $t,
+        'qc_selesai' => $d,
+        'qc_pct' => $t > 0 ? round(($d / $t) * 100, 1) : 0.0,
+        'paham_billing' => (int) data_get($a, 'paham_billing', 0),
+        'perlu_edukasi' => $e,
+        'edukasi_pct' => $t > 0 ? round(($e / $t) * 100, 1) : 0.0,
+    ];
+})->values()->all();
+
+$salesPayload = $salesPerformancePayload ?? collect($salesPerformance ?? $salesStats ?? [])->map(function ($s) {
+    $t = (int) data_get($s, 'total', 0);
+    $d = (int) data_get($s, 'sudah_qc', 0);
+    $e = (int) data_get($s, 'perlu_edukasi', 0);
+    return [
+        'kode_sf' => (string) data_get($s, 'kode_sf', '-'),
+        'nama_sf' => (string) data_get($s, 'nama_sf', '-'),
+        'branch_name' => (string) data_get($s, 'branch_name', '-'),
+        'total' => $t,
+        'qc_selesai' => $d,
+        'qc_pct' => $t > 0 ? round(($d / $t) * 100, 1) : 0.0,
+        'paham_billing' => (int) data_get($s, 'paham_billing', 0),
+        'perlu_edukasi' => $e,
+        'edukasi_pct' => $t > 0 ? round(($e / $t) * 100, 1) : 0.0,
+    ];
+})->values()->all();
+
+$monitoringAgencyUrl = \Illuminate\Support\Facades\Route::has('region.agencies.index')
+    ? route('region.agencies.index', array_filter([
+        'branch_id' => $selectedBranch !== '' ? $selectedBranch : null,
+        'month' => $selectedMonth !== 'all' ? $selectedMonth : null,
+    ]))
+    : null;
 @endphp
 
-{{-- 1. HERO BANNER (IDENTIK BRANCH) --}}
+{{-- 1. HERO BANNER --}}
 <section class="hero-banner dash-hero-refined">
     <div class="hero-content">
         <div class="hero-badge-row">
             <span class="live-dot"></span>
-            <span>Pemantauan Aktif &bull; Telkomsel Region Sumbagsel</span>
+            <span>Pemantauan Aktif &bull; {{ $heroScopeBadge }}</span>
         </div>
         <h1>Selamat Datang, {{ $userName }}!</h1>
-        <p>Ringkasan interaktif kualitas layanan dan progres Quality Control <strong>Telkomsel Region Sumbagsel</strong>.</p>
+        <p>Ringkasan interaktif kualitas layanan dan progres Quality Control <strong>{{ $heroScopeText }}</strong>.</p>
         <div class="dash-hero-meta">
-            <span>Wilayah: <strong>Region Sumbagsel</strong></span>
+            <span>Wilayah: <strong>{{ $scopeBranchLabel }}</strong></span>
             <span class="dash-meta-dot">&bull;</span>
-            <span>Cakupan: <strong>Seluruh Branch &amp; Agency</strong></span>
+            <span>Agency: <strong>{{ $scopeAgencyLabel }}</strong></span>
             <span class="dash-meta-dot">&bull;</span>
-            <span>Role: <strong>Monitoring Region</strong></span>
+            <span>Periode: <strong>{{ $scopePeriodLabel }}</strong></span>
         </div>
     </div>
 
@@ -83,19 +130,18 @@ $salesPerfList = collect($salesPerformance ?? $salesStats ?? []);
 
 {{-- 2. FILTER BAR 3 KOLOM --}}
 <section class="card rg-filter-card">
-    <form method="GET" action="{{ url()->current() }}" class="rg-filter-grid">
+    <form method="GET" action="{{ route('region.dashboard') }}" class="rg-filter-grid">
         <div class="rg-filter-item">
             <label for="rgBranchSelect">Area / Branch</label>
-            <select id="rgBranchSelect" name="branch_id" class="rg-select" onchange="this.form.submit()">
+            <select id="rgBranchSelect" name="branch_id" class="rg-select"
+                onchange="const ag = document.getElementById('rgAgencySelect'); if (ag) ag.value = ''; this.form.submit();">
                 <option value="">Semua Branch (Sumbagsel)</option>
                 @foreach($branchList as $brKey => $br)
                 @php
                 $brId = is_scalar($br) ? (string) $brKey : (string) data_get($br, 'id', $brKey);
                 $brName = is_scalar($br) ? (string) $br : (data_get($br, 'name') ?? data_get($br, 'branch_name') ?? data_get($br, 'nama_branch', '-'));
                 @endphp
-                <option value="{{ $brId }}" {{ $selectedBranch === $brId ? 'selected' : '' }}>
-                    {{ $brName }}
-                </option>
+                <option value="{{ $brId }}" {{ $selectedBranch === $brId ? 'selected' : '' }}>{{ $brName }}</option>
                 @endforeach
             </select>
         </div>
@@ -103,15 +149,13 @@ $salesPerfList = collect($salesPerformance ?? $salesStats ?? []);
         <div class="rg-filter-item">
             <label for="rgAgencySelect">Agency (SPV)</label>
             <select id="rgAgencySelect" name="agency_id" class="rg-select" onchange="this.form.submit()">
-                <option value="">Semua Agency</option>
+                <option value="">{{ $selectedBranchName ? 'Semua Agency di ' . $selectedBranchName : 'Semua Agency' }}</option>
                 @foreach($agencyList as $agKey => $ag)
                 @php
                 $agId = is_scalar($ag) ? (string) $agKey : (string) data_get($ag, 'id', $agKey);
                 $agName = is_scalar($ag) ? (string) $ag : (data_get($ag, 'name') ?? data_get($ag, 'agency_name') ?? data_get($ag, 'nama_agency', '-'));
                 @endphp
-                <option value="{{ $agId }}" {{ $selectedAgency === $agId ? 'selected' : '' }}>
-                    {{ $agName }}
-                </option>
+                <option value="{{ $agId }}" {{ $selectedAgency === $agId ? 'selected' : '' }}>{{ $agName }}</option>
                 @endforeach
             </select>
         </div>
@@ -125,20 +169,20 @@ $salesPerfList = collect($salesPerformance ?? $salesStats ?? []);
                 $mVal = (string) data_get($mOpt, 'value', '');
                 $mLbl = data_get($mOpt, 'label', $mVal);
                 @endphp
-                <option value="{{ $mVal }}" {{ $selectedMonth === $mVal ? 'selected' : '' }}>
-                    {{ $mLbl }}
-                </option>
+                <option value="{{ $mVal }}" {{ $selectedMonth === $mVal ? 'selected' : '' }}>{{ $mLbl }}</option>
                 @endforeach
             </select>
         </div>
 
-         <a href="{{ url()->current() }}" class="btn btn-outline" style="height: 44px; display: inline-flex; align-items: center; justify-content: center;">
-                Reset Filter
-            </a>
+        @if($isFilterActive)
+            <a href="{{ route('region.dashboard') }}" class="btn btn-outline rg-reset-btn">Reset Filter</a>
+        @else
+            <button type="button" class="btn btn-outline rg-reset-btn" disabled>Reset Filter</button>
+        @endif
     </form>
 </section>
 
-{{-- 3. 4 KARTU KPI (100% IDENTIK BRANCH) --}}
+{{-- 3. 4 KARTU KPI --}}
 <section class="kpi-grid">
     <article class="card kpi-card interactive-card kpi-card--clickable tone-red">
         <div class="kpi-card-link">
@@ -156,7 +200,7 @@ $salesPerfList = collect($salesPerformance ?? $salesStats ?? []);
                 </div>
                 <span class="kpi-share-pill">100%</span>
             </div>
-            <div class="kpi-value">{{ number_format($total) }}</div>
+            <div class="kpi-value">{{ number_format($total, 0, ',', '.') }}</div>
             <div class="kpi-sub">Terinput pada periode terpilih</div>
             <div class="kpi-sparkline" aria-hidden="true">
                 <svg viewBox="0 0 220 32" preserveAspectRatio="none">
@@ -179,9 +223,9 @@ $salesPerfList = collect($salesPerformance ?? $salesStats ?? []);
                     </span>
                     <span class="kpi-label">QC Selesai</span>
                 </div>
-                <span class="kpi-share-pill">{{ $pctSelesai }}%</span>
+                <span class="kpi-share-pill">{{ $fmtPct($pctSelesai) }}%</span>
             </div>
-            <div class="kpi-value">{{ number_format($selesai) }}</div>
+            <div class="kpi-value">{{ number_format($selesai, 0, ',', '.') }}</div>
             <div class="kpi-sub">Pelanggan terverifikasi lengkap</div>
             <div class="kpi-sparkline" aria-hidden="true">
                 <svg viewBox="0 0 220 32" preserveAspectRatio="none">
@@ -204,10 +248,10 @@ $salesPerfList = collect($salesPerformance ?? $salesStats ?? []);
                     </span>
                     <span class="kpi-label">QC In Progress</span>
                 </div>
-                <span class="kpi-share-pill">{{ $pctInProgress }}%</span>
+                <span class="kpi-share-pill">{{ $fmtPct($pctInProgress) }}%</span>
             </div>
-            <div class="kpi-value">{{ number_format($inProgress) }}</div>
-            <div class="kpi-sub">Dalam proses follow-up call</div>
+            <div class="kpi-value">{{ number_format($inProgress, 0, ',', '.') }}</div>
+            <div class="kpi-sub">Sudah dihubungi / dalam follow-up</div>
             <div class="kpi-sparkline" aria-hidden="true">
                 <svg viewBox="0 0 220 32" preserveAspectRatio="none">
                     <path d="M0,26 Q75,24 145,19 T220,13 L220,32 L0,32 Z" fill="currentColor" fill-opacity="0.10" />
@@ -228,10 +272,10 @@ $salesPerfList = collect($salesPerformance ?? $salesStats ?? []);
                     </span>
                     <span class="kpi-label">Belum Dihubungi</span>
                 </div>
-                <span class="kpi-share-pill">{{ $pctBelum }}%</span>
+                <span class="kpi-share-pill">{{ $fmtPct($pctBelum) }}%</span>
             </div>
-            <div class="kpi-value">{{ number_format($belum) }}</div>
-            <div class="kpi-sub">Menunggu percobaan call pertama</div>
+            <div class="kpi-value">{{ number_format($belum, 0, ',', '.') }}</div>
+            <div class="kpi-sub">Belum ada percobaan panggilan</div>
             <div class="kpi-sparkline" aria-hidden="true">
                 <svg viewBox="0 0 220 32" preserveAspectRatio="none">
                     <path d="M0,26 Q75,24 145,19 T220,13 L220,32 L0,32 Z" fill="currentColor" fill-opacity="0.10" />
@@ -242,7 +286,7 @@ $salesPerfList = collect($salesPerformance ?? $salesStats ?? []);
     </article>
 </section>
 
-{{-- 4. ANALYTICS GRID: % QC PER BRANCH & PEMAHAMAN BILLING --}}
+{{-- 4. ANALYTICS GRID --}}
 <div class="analytics-grid">
     <section class="card section-card">
         <div class="card-header">
@@ -250,7 +294,7 @@ $salesPerfList = collect($salesPerformance ?? $salesStats ?? []);
                 <span class="title-accent"></span>
                 <div>
                     <h2>% QC Selesai per Branch</h2>
-                    <p>Klik nama branch untuk memfilter wilayah secara langsung</p>
+                    <p>Klik branch untuk pindah filter cepat (klik lagi untuk semua branch)</p>
                 </div>
             </div>
             <span class="badge badge-neutral">{{ $branchProgressList->count() }} Branch</span>
@@ -259,19 +303,30 @@ $salesPerfList = collect($salesPerformance ?? $salesStats ?? []);
         <div class="progress-list">
             @forelse($branchProgressList as $idx => $item)
             @php
-            $bId = data_get($item, 'id', '');
+            $bId = (string) data_get($item, 'id', '');
             $bName = data_get($item, 'name') ?? data_get($item, 'nama_branch', '-');
             $bTotal = (int) data_get($item, 'total', 0);
             $bDone = (int) (data_get($item, 'sudah_qc') ?? data_get($item, 'done', 0));
-            $bPct = $bTotal > 0 ? round(($bDone / $bTotal) * 100) : (int) data_get($item, 'percentage', 0);
+            $bPct = $bTotal > 0 ? round(($bDone / $bTotal) * 100, 1) : (float) data_get($item, 'percentage', 0);
+            $isActiveBranch = $selectedBranch !== '' && $selectedBranch === $bId;
             $rankCls = $idx === 0 ? 'rank-1' : ($idx === 1 ? 'rank-2' : ($idx === 2 ? 'rank-3' : 'rank-default'));
+            $branchParams = $isActiveBranch
+                ? array_filter(['month' => $selectedMonth !== 'all' ? $selectedMonth : null])
+                : array_filter(['branch_id' => $bId, 'month' => $selectedMonth !== 'all' ? $selectedMonth : null]);
             @endphp
-            <a href="{{ url()->current() }}?branch_id={{ $bId }}&month={{ $selectedMonth }}" class="rg-branch-link">
+            <a href="{{ route('region.dashboard', $branchParams) }}"
+               class="rg-branch-link {{ $isActiveBranch ? 'is-active' : '' }}"
+               title="{{ $isActiveBranch ? 'Klik untuk menampilkan semua branch' : 'Filter ke ' . $bName }}">
                 <span class="rank-badge {{ $rankCls }}">{{ $idx + 1 }}</span>
                 <div class="rank-progress-body">
                     <div class="progress-meta">
-                        <span class="progress-name">{{ $bName }}</span>
-                        <span class="progress-stat"><strong>{{ $bPct }}%</strong> <small>({{ $bDone }}/{{ $bTotal }})</small></span>
+                        <span class="progress-name rg-branch-name">
+                            <span>{{ $bName }}</span>
+                            @if($isActiveBranch)
+                                <span class="badge rg-branch-active-badge">Aktif</span>
+                            @endif
+                        </span>
+                        <span class="progress-stat"><strong>{{ $fmtPct($bPct) }}%</strong> <small>({{ number_format($bDone, 0, ',', '.') }}/{{ number_format($bTotal, 0, ',', '.') }})</small></span>
                     </div>
                     <progress class="native-progress progress-red" value="{{ min(100, max(0, $bPct)) }}" max="100"></progress>
                 </div>
@@ -288,7 +343,7 @@ $salesPerfList = collect($salesPerformance ?? $salesStats ?? []);
                 <span class="title-accent"></span>
                 <div>
                     <h2>Pemahaman Billing</h2>
-                    <p>Ringkasan tingkat pemahaman tagihan dari {{ number_format($total) }} pelanggan</p>
+                    <p>Ringkasan tingkat pemahaman tagihan dari {{ number_format($total, 0, ',', '.') }} pelanggan</p>
                 </div>
             </div>
         </div>
@@ -304,9 +359,9 @@ $salesPerfList = collect($salesPerformance ?? $salesStats ?? []);
                     data-edukasi="{{ $perluEdukasi }}"
                     data-belum="{{ $belumBilling }}"></canvas>
                 <div class="donut-center-label">
-                    <strong>{{ $pctPaham }}%</strong>
+                    <strong>{{ $fmtPct($pctPaham) }}%</strong>
                     <span>Paham</span>
-                    <small>{{ number_format($paham) }}/{{ number_format($total) }}</small>
+                    <small>{{ number_format($paham, 0, ',', '.') }}/{{ number_format($total, 0, ',', '.') }}</small>
                 </div>
             </div>
 
@@ -314,50 +369,69 @@ $salesPerfList = collect($salesPerformance ?? $salesStats ?? []);
                 <div class="billing-legend-item">
                     <div class="progress-meta">
                         <span class="progress-name"><i class="legend-dot dot-green"></i>Paham</span>
-                        <span class="progress-stat"><strong>{{ $pctPaham }}%</strong> <small>({{ $paham }})</small></span>
+                        <span class="progress-stat"><strong>{{ $fmtPct($pctPaham) }}%</strong> <small>({{ number_format($paham, 0, ',', '.') }})</small></span>
                     </div>
-                    <progress class="native-progress" value="{{ $pctPaham }}" max="100"></progress>
+                    <progress class="native-progress" value="{{ min(100, max(0, $pctPaham)) }}" max="100"></progress>
                 </div>
 
                 <div class="billing-legend-item">
                     <div class="progress-meta">
                         <span class="progress-name"><i class="legend-dot dot-amber"></i>Perlu Diedukasi</span>
-                        <span class="progress-stat"><strong>{{ $pctEdukasi }}%</strong> <small>({{ $perluEdukasi }})</small></span>
+                        <span class="progress-stat"><strong>{{ $fmtPct($pctEdukasi) }}%</strong> <small>({{ number_format($perluEdukasi, 0, ',', '.') }})</small></span>
                     </div>
-                    <progress class="native-progress progress-amber" value="{{ $pctEdukasi }}" max="100"></progress>
+                    <progress class="native-progress progress-amber" value="{{ min(100, max(0, $pctEdukasi)) }}" max="100"></progress>
                 </div>
 
                 <div class="billing-legend-item">
                     <div class="progress-meta">
                         <span class="progress-name"><i class="legend-dot dot-slate"></i>Belum Dikonfirmasi</span>
-                        <span class="progress-stat"><strong>{{ $pctBelumBill }}%</strong> <small>({{ $belumBilling }})</small></span>
+                        <span class="progress-stat"><strong>{{ $fmtPct($pctBelumBill) }}%</strong> <small>({{ number_format($belumBilling, 0, ',', '.') }})</small></span>
                     </div>
-                    <progress class="native-progress progress-slate" value="{{ $pctBelumBill }}" max="100"></progress>
+                    <progress class="native-progress progress-slate" value="{{ min(100, max(0, $pctBelumBill)) }}" max="100"></progress>
                 </div>
             </div>
         </div>
+
+        <p class="rg-donut-note">
+            <span class="rg-donut-note-icon" aria-hidden="true">i</span>
+            <span>Status pemahaman tagihan dapat terisi saat QC masih <em>In Progress</em>, sehingga total <strong>Paham + Perlu Diedukasi</strong> bisa berbeda dari angka <strong>QC Selesai</strong>.</span>
+        </p>
     </section>
 </div>
 
-{{-- 5. TABEL PERFORMA AGENCY (FULL WIDTH) --}}
+{{-- 5. TABEL PERFORMA AGENCY (5 BARIS/HALAMAN) --}}
 <section class="card table-card">
     <div class="card-header">
         <div class="card-title-wrap">
             <span class="title-accent"></span>
             <div>
-                <h2>Performa Agency</h2>
-                <p>Ketik nama agency atau branch untuk mencari instan</p>
+                <h2>
+                    Performa Agency
+                    <span class="rg-count-chip" id="rgAgencyCountChip">{{ count($agencyPayload) }} agency</span>
+                </h2>
+                <p>Termasuk agency aktif dengan 0 PS. Gunakan cari, urutkan, atau buka Monitoring Agency untuk rincian penuh.</p>
             </div>
         </div>
 
-        <div class="table-header-tools">
+        <div class="table-header-tools rg-perf-tools">
             <div class="table-search-box">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <circle cx="11" cy="11" r="8" />
                     <line x1="21" y1="21" x2="16.65" y2="16.65" />
                 </svg>
-                <input type="text" id="rgAgencySearch" placeholder="Cari Agency atau Branch...">
+                <input type="search" id="rgAgencySearch" placeholder="Cari Agency atau Branch..." autocomplete="off">
             </div>
+
+            <select id="rgAgencySort" class="rg-sort-select" aria-label="Urutkan Performa Agency">
+                <option value="qc_pct_desc">% QC Tertinggi</option>
+                <option value="qc_pct_asc">% QC Terendah</option>
+                <option value="total_desc">Total Pelanggan Terbanyak</option>
+                <option value="edukasi_desc">Perlu Edukasi Terbanyak</option>
+            </select>
+
+            @if($monitoringAgencyUrl)
+                <a href="{{ $monitoringAgencyUrl }}" class="rg-view-all-link">Lihat Semua &rarr;</a>
+            @endif
         </div>
     </div>
 
@@ -372,44 +446,54 @@ $salesPerfList = collect($salesPerformance ?? $salesStats ?? []);
                     <th>Perlu Edukasi</th>
                 </tr>
             </thead>
-            <tbody>
-                @forelse($agencyPerfList as $agRow)
+            <tbody id="rgAgencyTbody">
                 <tr>
-                    <td><strong>{{ data_get($agRow, 'name') ?? data_get($agRow, 'agency_name', '-') }}</strong></td>
-                    <td>{{ data_get($agRow, 'branch_name', '-') }}</td>
-                    <td><strong>{{ number_format((int) data_get($agRow, 'total', 0)) }}</strong></td>
-                    <td><span class="badge badge-success">{{ number_format((int) data_get($agRow, 'sudah_qc', 0)) }}</span></td>
-                    <td><span class="badge badge-warning">{{ number_format((int) data_get($agRow, 'perlu_edukasi', 0)) }}</span></td>
+                    <td colspan="5" class="empty-cell">Memuat data performa agency...</td>
                 </tr>
-                @empty
-                <tr>
-                    <td colspan="5" class="empty-cell">Belum ada data performa agency untuk filter yang dipilih.</td>
-                </tr>
-                @endforelse
             </tbody>
         </table>
     </div>
+
+    <footer class="rg-table-footer">
+        <span class="rg-table-meta" id="rgAgencyMeta">Menampilkan 0 data</span>
+        <div class="rg-pager" id="rgAgencyPager" hidden>
+            <button type="button" class="rg-page-btn" id="rgAgencyPrev">&larr; Sebelumnya</button>
+            <span class="rg-page-info" id="rgAgencyPageInfo">1 / 1</span>
+            <button type="button" class="rg-page-btn" id="rgAgencyNext">Berikutnya &rarr;</button>
+        </div>
+    </footer>
 </section>
 
-{{-- 6. TABEL PERFORMA SALES (FULL WIDTH) --}}
+{{-- 6. TABEL PERFORMA SALES (10 BARIS/HALAMAN) --}}
 <section class="card table-card">
     <div class="card-header">
         <div class="card-title-wrap">
             <span class="title-accent"></span>
             <div>
-                <h2>Performa Sales</h2>
-                <p>Pencarian instan &amp; pemeringkatan kualitas pelanggan per Sales Force (SF)</p>
+                <h2>
+                    Performa Sales
+                    <span class="rg-count-chip" id="rgSalesCountChip">{{ count($salesPayload) }} SF</span>
+                </h2>
+                <p>Pencarian instan seluruh Sales Force (SF) &amp; pemeringkatan kualitas penjualan.</p>
             </div>
         </div>
 
-        <div class="table-header-tools">
+        <div class="table-header-tools rg-perf-tools">
             <div class="table-search-box">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <circle cx="11" cy="11" r="8" />
                     <line x1="21" y1="21" x2="16.65" y2="16.65" />
                 </svg>
-                <input type="text" id="rgSalesSearch" placeholder="Ketik Kode SF / Nama SF...">
+                <input type="search" id="rgSalesSearch" value="{{ $initSalesSearch }}" placeholder="Ketik Kode SF / Nama SF / Branch..." autocomplete="off">
             </div>
+
+            <select id="rgSalesSort" class="rg-sort-select" aria-label="Urutkan Performa Sales">
+                <option value="total_desc" {{ $initSalesSort === 'total_desc' ? 'selected' : '' }}>Total Pelanggan Terbanyak</option>
+                <option value="edukasi_desc" {{ $initSalesSort === 'edukasi_desc' ? 'selected' : '' }}>Perlu Edukasi Terbanyak</option>
+                <option value="qc_pct_desc" {{ $initSalesSort === 'qc_pct_desc' ? 'selected' : '' }}>% QC Selesai Tertinggi</option>
+                <option value="qc_pct_asc" {{ $initSalesSort === 'qc_pct_asc' ? 'selected' : '' }}>% QC Selesai Terendah</option>
+                <option value="paham_desc" {{ $initSalesSort === 'paham_desc' ? 'selected' : '' }}>Paham Billing Terbanyak</option>
+            </select>
         </div>
     </div>
 
@@ -426,26 +510,26 @@ $salesPerfList = collect($salesPerformance ?? $salesStats ?? []);
                     <th>Perlu Edukasi</th>
                 </tr>
             </thead>
-            <tbody>
-                @forelse($salesPerfList as $sfRow)
+            <tbody id="rgSalesTbody">
                 <tr>
-                    <td><strong>{{ data_get($sfRow, 'kode_sf', '-') }}</strong></td>
-                    <td>{{ data_get($sfRow, 'nama_sf', '-') }}</td>
-                    <td>{{ data_get($sfRow, 'branch_name', '-') }}</td>
-                    <td><strong>{{ number_format((int) data_get($sfRow, 'total', 0)) }}</strong></td>
-                    <td><span class="badge badge-success">{{ number_format((int) data_get($sfRow, 'sudah_qc', 0)) }}</span></td>
-                    <td><span class="badge badge-info">{{ number_format((int) data_get($sfRow, 'paham_billing', 0)) }}</span></td>
-                    <td><span class="badge badge-warning">{{ number_format((int) data_get($sfRow, 'perlu_edukasi', 0)) }}</span></td>
+                    <td colspan="7" class="empty-cell">Memuat data performa sales...</td>
                 </tr>
-                @empty
-                <tr>
-                    <td colspan="7" class="empty-cell">Belum ada data performa sales untuk filter yang dipilih.</td>
-                </tr>
-                @endforelse
             </tbody>
         </table>
     </div>
+
+    <footer class="rg-table-footer">
+        <span class="rg-table-meta" id="rgSalesMeta">Menampilkan 0 data</span>
+        <div class="rg-pager" id="rgSalesPager" hidden>
+            <button type="button" class="rg-page-btn" id="rgSalesPrev">&larr; Sebelumnya</button>
+            <span class="rg-page-info" id="rgSalesPageInfo">1 / 1</span>
+            <button type="button" class="rg-page-btn" id="rgSalesNext">Berikutnya &rarr;</button>
+        </div>
+    </footer>
 </section>
+
+<script id="rgAgencyJson" type="application/json">@json($agencyPayload, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT)</script>
+<script id="rgSalesJson" type="application/json">@json($salesPayload, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT)</script>
 
 @push('scripts')
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -472,33 +556,159 @@ $salesPerfList = collect($salesPerformance ?? $salesStats ?? []);
                     cutout: '72%',
                     responsive: true,
                     maintainAspectRatio: true,
-                    plugins: {
-                        legend: {
-                            display: false
-                        },
-                        tooltip: {
-                            enabled: hasData
-                        }
-                    }
+                    plugins: { legend: { display: false }, tooltip: { enabled: hasData } }
                 }
             });
         }
 
-        function bindSearch(inputId, tableId) {
-            const input = document.getElementById(inputId);
-            const table = document.getElementById(tableId);
-            if (!input || !table) return;
-            input.addEventListener('input', function() {
-                const q = this.value.toLowerCase().trim();
-                table.querySelectorAll('tbody tr').forEach(function(row) {
-                    if (row.children.length === 1) return;
-                    row.style.display = row.textContent.toLowerCase().includes(q) ? '' : 'none';
-                });
-            });
-        }
+        const numFmt = new Intl.NumberFormat('id-ID');
+        const pctFmt = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 });
+        const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const badge = (n, cls) => `<span class="badge ${n > 0 ? cls : 'rg-pill-zero'}">${numFmt.format(n)}</span>`;
+        const parseJson = (id) => {
+            try {
+                const parsed = JSON.parse(document.getElementById(id)?.textContent || '[]');
+                return Array.isArray(parsed) ? parsed : [];
+            } catch (_) {
+                return [];
+            }
+        };
 
-        bindSearch('rgAgencySearch', 'rgAgencyTable');
-        bindSearch('rgSalesSearch', 'rgSalesTable');
+        const mountPagedTable = (cfg) => {
+            const el = (id) => document.getElementById(id);
+            const tbody = el(cfg.tbodyId);
+            if (!tbody) return;
+
+            const searchEl = el(cfg.searchId);
+            const sortEl = el(cfg.sortId);
+            const metaEl = el(cfg.metaId);
+            const pagerEl = el(cfg.pagerId);
+            const prevBtn = el(cfg.prevId);
+            const nextBtn = el(cfg.nextId);
+            const infoEl = el(cfg.infoId);
+            const chipEl = el(cfg.chipId);
+            let page = 1;
+
+            const render = () => {
+                const q = (searchEl?.value || '').trim().toLowerCase();
+                const filtered = (q ? cfg.data.filter((item) => cfg.matchFn(item, q)) : cfg.data.slice())
+                    .sort((a, b) => cfg.sortFn(a, b, sortEl?.value || cfg.defaultSort));
+
+                const total = filtered.length;
+                const totalPages = Math.max(1, Math.ceil(total / cfg.pageSize));
+                page = Math.min(page, totalPages);
+
+                const start = (page - 1) * cfg.pageSize;
+                const slice = filtered.slice(start, start + cfg.pageSize);
+
+                if (chipEl) {
+                    chipEl.textContent = q
+                        ? `${numFmt.format(total)}/${numFmt.format(cfg.data.length)} ${cfg.unit}`
+                        : `${numFmt.format(cfg.data.length)} ${cfg.unit}`;
+                }
+
+                if (!slice.length) {
+                    tbody.innerHTML = `<tr><td colspan="${cfg.colspan}" class="empty-cell">${esc(cfg.emptyText)}</td></tr>`;
+                    if (metaEl) metaEl.textContent = q ? `Tidak ada hasil untuk "${q}".` : 'Belum ada data.';
+                    if (pagerEl) pagerEl.hidden = true;
+                    return;
+                }
+
+                tbody.innerHTML = slice.map(cfg.rowHtml).join('');
+                if (metaEl) metaEl.textContent = `Menampilkan ${numFmt.format(start + 1)}–${numFmt.format(start + slice.length)} dari ${numFmt.format(total)} ${cfg.unit}`;
+                if (pagerEl) {
+                    pagerEl.hidden = totalPages <= 1;
+                    if (infoEl) infoEl.textContent = `${page} / ${totalPages}`;
+                    if (prevBtn) prevBtn.disabled = page <= 1;
+                    if (nextBtn) nextBtn.disabled = page >= totalPages;
+                }
+            };
+
+            searchEl?.addEventListener('input', () => { page = 1; render(); });
+            sortEl?.addEventListener('change', () => { page = 1; render(); });
+            prevBtn?.addEventListener('click', () => { if (page > 1) { page--; render(); } });
+            nextBtn?.addEventListener('click', () => { page++; render(); });
+            render();
+        };
+
+        const cmpName = (a, b) => String(a || '').localeCompare(String(b || ''), 'id');
+
+        mountPagedTable({
+            data: parseJson('rgAgencyJson'),
+            pageSize: 5,
+            colspan: 5,
+            unit: 'agency',
+            defaultSort: 'qc_pct_desc',
+            tbodyId: 'rgAgencyTbody',
+            searchId: 'rgAgencySearch',
+            sortId: 'rgAgencySort',
+            metaId: 'rgAgencyMeta',
+            pagerId: 'rgAgencyPager',
+            prevId: 'rgAgencyPrev',
+            nextId: 'rgAgencyNext',
+            infoId: 'rgAgencyPageInfo',
+            chipId: 'rgAgencyCountChip',
+            emptyText: 'Belum ada data performa agency untuk filter yang dipilih.',
+            matchFn: (a, q) => String(a.name || '').toLowerCase().includes(q) || String(a.branch_name || '').toLowerCase().includes(q),
+            sortFn: (a, b, mode) => {
+                if (mode === 'qc_pct_asc') return ((a.total === 0) - (b.total === 0)) || (a.qc_pct - b.qc_pct) || (b.total - a.total) || cmpName(a.name, b.name);
+                if (mode === 'total_desc') return (b.total - a.total) || (b.qc_pct - a.qc_pct) || cmpName(a.name, b.name);
+                if (mode === 'edukasi_desc') return (b.perlu_edukasi - a.perlu_edukasi) || (b.edukasi_pct - a.edukasi_pct) || (b.total - a.total) || cmpName(a.name, b.name);
+                return (b.qc_pct - a.qc_pct) || (b.qc_selesai - a.qc_selesai) || (b.total - a.total) || cmpName(a.name, b.name);
+            },
+            rowHtml: (a) => `
+                <tr class="${a.perlu_edukasi > 0 ? 'rg-flag-row' : ''}">
+                    <td><strong>${esc(a.name)}</strong>${a.is_active ? '' : '<span class="rg-tag-inactive">Nonaktif</span>'}</td>
+                    <td>${esc(a.branch_name)}</td>
+                    <td><strong>${numFmt.format(a.total)}</strong></td>
+                    <td>
+                        <div class="rg-progress-cell">
+                            ${badge(a.qc_selesai, 'badge-success')}
+                            <div class="rg-mini-bar" aria-hidden="true">
+                                <div class="rg-mini-bar-fill" style="width:${Math.min(100, Math.max(0, Number(a.qc_pct) || 0))}%;"></div>
+                            </div>
+                            <span class="rg-pct-label">${pctFmt.format(a.qc_pct)}%</span>
+                        </div>
+                    </td>
+                    <td>${badge(a.perlu_edukasi, 'badge-warning')}${a.total > 0 && a.perlu_edukasi > 0 ? `<span class="rg-sub-pct">${pctFmt.format(a.edukasi_pct)}%</span>` : ''}</td>
+                </tr>`
+        });
+
+        mountPagedTable({
+            data: parseJson('rgSalesJson'),
+            pageSize: 10,
+            colspan: 7,
+            unit: 'SF',
+            defaultSort: 'total_desc',
+            tbodyId: 'rgSalesTbody',
+            searchId: 'rgSalesSearch',
+            sortId: 'rgSalesSort',
+            metaId: 'rgSalesMeta',
+            pagerId: 'rgSalesPager',
+            prevId: 'rgSalesPrev',
+            nextId: 'rgSalesNext',
+            infoId: 'rgSalesPageInfo',
+            chipId: 'rgSalesCountChip',
+            emptyText: 'Belum ada data performa sales untuk filter yang dipilih.',
+            matchFn: (s, q) => String(s.kode_sf || '').toLowerCase().includes(q) || String(s.nama_sf || '').toLowerCase().includes(q) || String(s.branch_name || '').toLowerCase().includes(q),
+            sortFn: (a, b, mode) => {
+                if (mode === 'edukasi_desc') return (b.perlu_edukasi - a.perlu_edukasi) || (b.edukasi_pct - a.edukasi_pct) || (b.total - a.total) || cmpName(a.nama_sf, b.nama_sf);
+                if (mode === 'qc_pct_desc') return (b.qc_pct - a.qc_pct) || (b.qc_selesai - a.qc_selesai) || (b.total - a.total) || cmpName(a.nama_sf, b.nama_sf);
+                if (mode === 'qc_pct_asc') return ((a.total === 0) - (b.total === 0)) || (a.qc_pct - b.qc_pct) || (b.total - a.total) || cmpName(a.nama_sf, b.nama_sf);
+                if (mode === 'paham_desc') return (b.paham_billing - a.paham_billing) || (b.qc_selesai - a.qc_selesai) || (b.total - a.total) || cmpName(a.nama_sf, b.nama_sf);
+                return (b.total - a.total) || (b.perlu_edukasi - a.perlu_edukasi) || (b.qc_selesai - a.qc_selesai) || cmpName(a.nama_sf, b.nama_sf);
+            },
+            rowHtml: (s) => `
+                <tr class="${s.perlu_edukasi > 0 ? 'rg-flag-row' : ''}">
+                    <td><strong>${esc(s.kode_sf)}</strong></td>
+                    <td>${esc(s.nama_sf)}</td>
+                    <td>${esc(s.branch_name)}</td>
+                    <td><strong>${numFmt.format(s.total)}</strong></td>
+                    <td>${badge(s.qc_selesai, 'badge-success')}${s.total > 0 && s.qc_selesai > 0 ? `<span class="rg-sub-pct">${pctFmt.format(s.qc_pct)}%</span>` : ''}</td>
+                    <td>${badge(s.paham_billing, 'badge-info')}</td>
+                    <td>${badge(s.perlu_edukasi, 'badge-warning')}${s.total > 0 && s.perlu_edukasi > 0 ? `<span class="rg-sub-pct">${pctFmt.format(s.edukasi_pct)}%</span>` : ''}</td>
+                </tr>`
+        });
     });
 </script>
 @endpush

@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Agency extends Model
 {
-    protected $fillable = ['name', 'pic_name', 'phone', 'is_active', 'created_by', 'updated_by'];
+    protected $fillable = ['name', 'pic_name', 'phone', 'is_active', 'created_by', 'updated_by', 'branch_id'];
 
     protected function casts(): array
     {
@@ -22,5 +22,10 @@ class Agency extends Model
     public function customers(): HasMany
     {
         return $this->hasMany(Customer::class);
+    }
+
+    public function branch(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(Branch::class);
     }
 }

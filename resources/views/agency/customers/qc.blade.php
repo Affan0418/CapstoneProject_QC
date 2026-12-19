@@ -4,693 +4,1365 @@
 @section('breadcrumb', 'Input Checklist QC')
 
 @section('content')
-@php
-use Illuminate\Support\Facades\Route;
+    @php
+        use Illuminate\Support\Facades\Route;
 
-$user = auth()->user();
-$agencyName = data_get($user, 'agency.name') ?? session('agency_name') ?? 'Agency Aktif';
+        $user = auth()->user();
+        $agencyName = data_get($user, 'agency.name') ?? session('agency_name') ?? 'Agency Aktif';
 
-$cust = $customer ?? $record ?? $data ?? (object) [];
-$log = $qcLog ?? $latestLog ?? data_get($cust, 'latestQcLog') ?? (object) [];
+        $cust = $customer ?? (object) [];
+        $log = $qcRecord ?? (object) [];
+        $callsMap = collect($callsByAttempt ?? []);
+        $extraCalls = collect($legacyExtraCalls ?? []);
 
-$cId = data_get($cust, 'id');
-$cName = data_get($cust, 'nama_pelanggan') ?? data_get($cust, 'customer_name') ?? data_get($cust, 'name', '-');
-$cPhone = data_get($cust, 'no_hp_utama') ?? data_get($cust, 'no_hp') ?? data_get($cust, 'phone') ?? data_get($cust, 'msisdn', '');
-$cPhone2 = old('no_hp_alternatif', data_get($cust, 'no_hp_alternatif') ?? data_get($cust, 'no_hp_cadangan', ''));
-$cSid = data_get($cust, 'service_id') ?? data_get($cust, 'inet') ?? data_get($cust, 'sid', '-');
-$cPaket = data_get($cust, 'paket') ?? data_get($cust, 'nama_paket') ?? data_get($cust, 'package_name', '-');
-$cTarif = data_get($cust, 'tarif') ?? data_get($cust, 'harga_paket') ?? data_get($cust, 'biaya_bulanan');
-$cPsDate = data_get($cust, 'tanggal_ps') ?? data_get($cust, 'ps_date');
-$cAlamat = data_get($cust, 'alamat_pemasangan') ?? data_get($cust, 'alamat') ?? data_get($cust, 'address', '-');
+        $cId = data_get($cust, 'id');
+        $cName = trim((string) data_get($cust, 'nama_pelanggan', ''));
+        $cEmail = trim((string) data_get($cust, 'email', ''));
+        $cPhone = trim((string) data_get($cust, 'no_hp_utama', ''));
+        $cSid = data_get($cust, 'service_id', '-');
+        $cOrderId = data_get($cust, 'order_id', '-');
+        $cPaket = trim((string) data_get($cust, 'paket', ''));
+        $cTarif = data_get($cust, 'harga_paket');
+        $cPsDate = data_get($cust, 'tanggal_ps');
+        $cAlamat = trim((string) data_get($cust, 'alamat_pemasangan', ''));
+        $cWilayah = collect([data_get($cust, 'cluster'), data_get($cust, 'city'), data_get($cust, 'sto')])
+            ->filter(fn($v) => filled($v))
+            ->implode(' • ');
 
-// 1. tanggal_qc
-$rawQcDate = old('tanggal_qc', old('qc_date', data_get($cust, 'tanggal_qc') ?? data_get($cust, 'qc_date') ?? data_get($log, 'tanggal_qc') ?? data_get($log, 'qc_date') ?? now()->format('Y-m-d')));
-try {
-$qcDateVal = $rawQcDate ? \Carbon\Carbon::parse($rawQcDate)->format('Y-m-d') : now()->format('Y-m-d');
-$calcWeek = 'Week ' . (int) ceil(\Carbon\Carbon::parse($qcDateVal)->day / 7);
-} catch (\Throwable $e) {
-$qcDateVal = now()->format('Y-m-d');
-$calcWeek = 'Week ' . (int) ceil(now()->day / 7);
-}
+        // Penanda apakah kolom data PS terisi (kolom kosong otomatis dilewati)
+        $hasNama = $cName !== '';
+        $hasEmail = $cEmail !== '';
+        $hasNoHp = $cPhone !== '';
+        $hasAlamat = $cAlamat !== '';
+        $hasPaket = $cPaket !== '';
 
-$weekQcVal = old('week_qc', data_get($cust, 'week_qc') ?? data_get($log, 'week_qc') ?? $calcWeek);
-$callTimeVal = old('jam_panggilan', old('call_time', data_get($cust, 'jam_panggilan') ?? data_get($cust, 'call_time') ?? data_get($log, 'call_time') ?? now()->format('H:i')));
-$attemptVal = (string) old('percobaan_ke', old('call_attempt', data_get($cust, 'percobaan_ke') ?? data_get($cust, 'call_attempt') ?? data_get($log, 'call_attempt') ?? '1'));
+        // Tanggal & Week QC
+        $rawQcDate = old('tanggal_qc', data_get($log, 'tanggal_qc') ?? now()->format('Y-m-d'));
+        try {
+            $parsedQcDate = \Carbon\Carbon::parse($rawQcDate);
+            $qcDateVal = $parsedQcDate->format('Y-m-d');
+            $weekQcVal = 'Week ' . (int) max(1, ceil($parsedQcDate->day / 7));
+        } catch (\Throwable $e) {
+            $qcDateVal = now()->format('Y-m-d');
+            $weekQcVal = 'Week ' . (int) max(1, ceil(now()->day / 7));
+        }
 
-// Status QC
-$rawQcStatus = strtolower((string) old('qc_status', old('status_qc', data_get($cust, 'qc_status') ?? data_get($cust, 'status_qc') ?? 'belum_qc')));
-if (str_contains($rawQcStatus, 'complete') || str_contains($rawQcStatus, 'selesai') || $rawQcStatus === 'sudah_qc') {
-$qcStatusVal = 'complete';
-$statusLabel = 'Sudah QC';
-$statusBadge = 'badge-success';
-} elseif (str_contains($rawQcStatus, 'progress')) {
-$qcStatusVal = 'in_progress';
-$statusLabel = 'In Progress';
-$statusBadge = 'badge-warning';
-} else {
-$qcStatusVal = 'belum_qc';
-$statusLabel = 'Belum QC';
-$statusBadge = 'badge-neutral';
-}
+        // Siapkan nilai awal RNA 1 - 3
+        $rnaDefaults = [];
+        for ($i = 1; $i <= 3; $i++) {
+            $callRow = $callsMap->get($i);
+            $rawStatus = (string) old("calls.$i.status", data_get($callRow, 'status', ''));
+            $rawTime = old("calls.$i.called_at");
+            if ($rawTime === null && data_get($callRow, 'called_at')) {
+                try {
+                    $rawTime = \Carbon\Carbon::parse(data_get($callRow, 'called_at'))->format('Y-m-d\TH:i');
+                } catch (\Throwable $e) {
+                    $rawTime = '';
+                }
+            }
+            $rnaDefaults[$i] = [
+                'status' => $rawStatus,
+                'called_at' => (string) ($rawTime ?? ''),
+            ];
+        }
 
-// 2. final_call_status
-$rawCallStatus = strtolower((string) old('final_call_status', old('call_status', data_get($cust, 'final_call_status') ?? data_get($cust, 'call_status') ?? data_get($log, 'final_call_status') ?? data_get($log, 'call_status') ?? 'connected')));
-$callStatusVal = (str_contains($rawCallStatus, 'not') || str_contains($rawCallStatus, 'tidak')) ? 'not_connected' : 'connected';
+        $callStatusOptions = [
+            'connected' => 'Tersambung (Connected)',
+            'no_answer' => 'Tidak Diangkat (RNA)',
+            'busy' => 'Sibuk (Busy)',
+            'rejected' => 'Ditolak (Rejected)',
+            'invalid_number' => 'Nomor Tidak Aktif / Salah',
+            'not_connected' => 'Gagal Dihubungi (Lainnya)',
+        ];
 
-$pkgMatchVal = old('kesesuaian_paket', old('package_verified', data_get($cust, 'kesesuaian_paket') ?? data_get($cust, 'package_verified') ?? data_get($log, 'package_verified') ?? 'sesuai'));
-$instMatchVal = old('kondisi_pemasangan', old('installation_verified', data_get($cust, 'kondisi_pemasangan') ?? data_get($cust, 'installation_verified') ?? data_get($log, 'installation_verified') ?? 'baik'));
+        // Nilai Validasi Data
+        $valNama = old('validasi_nama', data_get($log, 'validasi_nama', 'belum_diverifikasi'));
+        $valEmail = old('validasi_email', data_get($log, 'validasi_email', 'belum_diverifikasi'));
+        $valNoHp = old('validasi_no_hp', data_get($log, 'validasi_no_hp', 'belum_diverifikasi'));
+        $altPhoneVal = old('no_hp_alternatif', data_get($log, 'no_hp_alternatif', ''));
+        $valAlamat = old('validasi_alamat', data_get($log, 'validasi_alamat', 'belum_diverifikasi'));
 
-// 3. pemahaman_billing
-$rawBilling = strtolower((string) old('pemahaman_billing', old('billing_status', data_get($cust, 'pemahaman_billing') ?? data_get($cust, 'billing_status') ?? data_get($log, 'pemahaman_billing') ?? data_get($log, 'billing_status') ?? 'paham')));
-if (str_contains($rawBilling, 'edukasi') || str_contains($rawBilling, 'tidak')) {
-$billingVal = 'perlu_edukasi';
-} elseif (str_contains($rawBilling, 'belum')) {
-$billingVal = 'belum_dikonfirmasi';
-} else {
-$billingVal = 'paham';
-}
+        // Nilai Validasi Layanan / Experience
+        $valPaket = old('validasi_paket', data_get($log, 'validasi_paket', 'belum_diverifikasi'));
+        $valKecepatan = old('validasi_kecepatan', data_get($log, 'validasi_kecepatan', 'belum_diverifikasi'));
 
-// 4. hasil_close_call (dibatasi maksimal 80 karakter sesuai aturan Controller)
-$rawCloseCall = (string) old('hasil_close_call', data_get($cust, 'hasil_close_call') ?? data_get($log, 'hasil_close_call') ?? '');
-$closeCallVal = mb_substr($rawCloseCall, 0, 80);
+        // Nilai Info Tagihan (Billing)
+        $infoBiaya = old('info_biaya_bulanan', data_get($log, 'info_biaya_bulanan', 'belum_dijelaskan'));
+        $infoProrata = old('info_siklus_prorata', data_get($log, 'info_siklus_prorata', 'belum_dijelaskan'));
+        $infoNoInet = old('info_no_internet', data_get($log, 'info_no_internet', 'belum_dijelaskan'));
 
-// Catatan tambahan panjang (opsional)
-$notesVal = (string) old('catatan_qc', old('qc_notes', data_get($cust, 'catatan_qc') ?? data_get($cust, 'qc_notes') ?? data_get($log, 'notes', '')));
+        // Nilai Edukasi
+        $edu118 = old('edukasi_118', data_get($log, 'edukasi_118', 'belum_dijelaskan'));
+        $eduMyTsel = old('edukasi_my_telkomsel', data_get($log, 'edukasi_my_telkomsel', 'belum_dijelaskan'));
+        $eduJadwal = old('edukasi_jadwal_billing', data_get($log, 'edukasi_jadwal_billing', 'belum_dijelaskan'));
+        $eduReseller = old('edukasi_larangan_reseller', data_get($log, 'edukasi_larangan_reseller', 'belum_dijelaskan'));
 
-$waDigits = preg_replace('/\D+/', '', (string) $cPhone);
-if (str_starts_with($waDigits, '0')) {
-$waDigits = '62' . substr($waDigits, 1);
-}
+        $notesVal = (string) old('catatan', data_get($log, 'catatan', ''));
 
-$backUrl = Route::has('agency.customers.index') ? route('agency.customers.index') : url('/agency/customers');
+        $waDigits = preg_replace('/\D+/', '', $cPhone);
+        if (str_starts_with($waDigits, '0')) {
+            $waDigits = '62' . substr($waDigits, 1);
+        }
 
-$updateRouteName = collect([
-'agency.customers.qc.update',
-'agency.customers.qc.store',
-'agency.customers.update',
-'agency.qc.update',
-'agency.qc.store',
-])->first(fn ($r) => Route::has($r));
+        $backUrl = Route::has('agency.customers.index') ? route('agency.customers.index') : url('/agency/customers');
+        $formAction = ($cId && Route::has('agency.customers.qc.update'))
+            ? route('agency.customers.qc.update', $cId)
+            : url()->current();
 
-$formAction = ($cId && $updateRouteName) ? route($updateRouteName, $cId) : url()->current();
-$routeObj = $updateRouteName ? Route::getRoutes()->getByName($updateRouteName) : null;
-$usePut = $routeObj && in_array('PUT', $routeObj->methods(), true) && !in_array('POST', $routeObj->methods(), true);
-@endphp
+        // Tentukan step awal jika ada error validasi dari server
+        $initialStep = 1;
+        if ($errors->any()) {
+            $errorKeys = collect($errors->keys());
+            if ($errorKeys->contains(fn($k) => in_array($k, ['tanggal_qc'], true) || str_starts_with($k, 'calls'))) {
+                $initialStep = 1;
+            } elseif ($errorKeys->contains(fn($k) => str_starts_with($k, 'validasi_') || $k === 'no_hp_alternatif')) {
+                $initialStep = 2;
+            } elseif ($errorKeys->contains(fn($k) => str_starts_with($k, 'info_'))) {
+                $initialStep = 3;
+            } elseif ($errorKeys->contains(fn($k) => str_starts_with($k, 'edukasi_') || $k === 'catatan')) {
+                $initialStep = 4;
+            }
+        }
+    @endphp
 
-{{-- 1. HERO BANNER --}}
-<section class="hero-banner dash-hero-refined">
-    <div class="hero-content">
-        <div class="hero-badge-row">
-            <span class="live-dot"></span>
-            <span>Checklist Validasi QC &bull; {{ $agencyName }}</span>
+    <style>
+        .ag-wiz-stepper.ag-qc-stepper-4 {
+            grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+        }
+
+        @media (max-width: 900px) {
+            .ag-wiz-stepper.ag-qc-stepper-4 {
+                grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+            }
+        }
+
+        .ag-qc-rna-list {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .ag-qc-rna-row {
+            display: grid;
+            grid-template-columns: 118px minmax(0, 1.2fr) minmax(0, 1fr);
+            gap: 12px;
+            align-items: center;
+            padding: 12px 14px;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            background: #ffffff;
+            transition: opacity 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+        }
+
+        .ag-qc-rna-row.is-connected {
+            border-color: #86efac;
+            background: #f0fdf4;
+        }
+
+        .ag-qc-rna-row.is-failed {
+            border-color: #fecaca;
+            background: #fef2f2;
+        }
+
+        .ag-qc-rna-row.is-locked {
+            opacity: 0.58;
+            background: #f8fafc;
+        }
+
+        .ag-qc-rna-tag strong {
+            display: block;
+            font-size: 13px;
+            color: #0f172a;
+        }
+
+        .ag-qc-rna-tag span {
+            display: block;
+            font-size: 11px;
+            color: #64748b;
+            margin-top: 2px;
+        }
+
+        .ag-qc-rna-hint {
+            grid-column: 1 / -1;
+            font-size: 11.5px;
+            color: #64748b;
+            margin-top: -4px;
+        }
+
+        @media (max-width: 768px) {
+            .ag-qc-rna-row {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .ag-qc-section-divider {
+            grid-column: 1 / -1;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding-bottom: 8px;
+            margin-top: 6px;
+            border-bottom: 1px solid #e2e8f0;
+        }
+
+        .ag-qc-section-divider h3 {
+            margin: 0;
+            font-size: 13.5px;
+            font-weight: 700;
+            color: #0f172a;
+        }
+
+        .ag-qc-ps-val {
+            display: inline-block;
+            font-size: 12px;
+            font-weight: 600;
+            color: #475569;
+            background: #f1f5f9;
+            padding: 2px 8px;
+            border-radius: 6px;
+            margin-left: 6px;
+            max-width: 100%;
+            word-break: break-word;
+        }
+
+        .ag-qc-skip-box {
+            padding: 10px 14px;
+            border: 1px dashed #cbd5e1;
+            border-radius: 10px;
+            background: #f8fafc;
+            font-size: 12.5px;
+            color: #64748b;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+
+        .ag-qc-auto-strip {
+            grid-column: 1 / -1;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+            padding: 12px 14px;
+            border-radius: 12px;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            font-size: 12.5px;
+            color: #334155;
+        }
+
+        .ag-qc-info-banner {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            padding: 11px 14px;
+            margin-bottom: 16px;
+            border-radius: 10px;
+            background: #fffbeb;
+            border: 1px solid #fde68a;
+            color: #92400e;
+            font-size: 12.5px;
+            line-height: 1.45;
+        }
+
+        .badge-danger {
+            background: #fee2e2;
+            color: #b91c1c;
+        }
+
+        .ag-qc-field-err {
+            color: #dc2626;
+            font-size: 12px;
+            display: block;
+            margin-top: 4px;
+        }
+
+        .ag-qc-compact-radio .ag-wiz-radio-pill {
+            padding: 8px 12px;
+            font-size: 12.5px;
+        }
+    </style>
+
+    {{-- 1. HERO BANNER --}}
+    <section class="hero-banner dash-hero-refined">
+        <div class="hero-content">
+            <div class="hero-badge-row">
+                <span class="live-dot"></span>
+                <span>Checklist Validasi QC &bull; {{ $agencyName }}</span>
+            </div>
+            <h1>Input Checklist QC</h1>
+            <p>Lengkapi riwayat percobaan panggilan (RNA 1&ndash;3) dan validasi 6 tahapan Customer Journey dalam 4 langkah
+                terstruktur. Status rangkuman dihitung otomatis oleh sistem.</p>
         </div>
-        <h1>Input Checklist QC</h1>
-        <p>Lengkapi hasil verifikasi outbound call dalam 3 langkah ringkas untuk memperbarui status Quality Control pelanggan.</p>
-    </div>
 
-    <div class="hero-actions-right">
-        <a href="{{ $backUrl }}" class="ag-wiz-back-btn">
-            <svg class="ag-wiz-btn-icon ag-wiz-icon-prev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M19 12H5" />
-                <polyline points="12 19 5 12 12 5" />
-            </svg>
-            <span>Kembali ke Daftar</span>
-        </a>
-    </div>
-</section>
+        <div class="hero-actions-right">
+            <a href="{{ $backUrl }}" class="ag-wiz-back-btn">
+                <svg class="ag-wiz-btn-icon ag-wiz-icon-prev" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M19 12H5" />
+                    <polyline points="12 19 5 12 12 5" />
+                </svg>
+                <span>Kembali ke Daftar</span>
+            </a>
+        </div>
+    </section>
 
-@if($errors->any())
-<div class="ag-wiz-error-box">
-    <strong>Periksa kembali isian formulir:</strong>
-    <ul style="margin: 6px 0 0 18px;">
-        @foreach($errors->all() as $err)
-        <li>{{ $err }}</li>
-        @endforeach
-    </ul>
-</div>
-@endif
-
-{{-- 2. LAYOUT 2 KOLOM: KIRI WIZARD 3 LANGKAH, KANAN PRATINJAU DATA --}}
-<form method="POST" action="{{ $formAction }}" class="ag-wiz-layout" id="agQcWizardForm">
-    @csrf
-    @if($usePut)
-    @method('PUT')
+    @if($errors->any())
+        <div class="ag-wiz-error-box">
+            <strong>Periksa kembali isian formulir:</strong>
+            <ul style="margin: 6px 0 0 18px;">
+                @foreach($errors->all() as $err)
+                    <li>{{ $err }}</li>
+                @endforeach
+            </ul>
+        </div>
     @endif
 
-    {{-- Alias tersembunyi untuk kompatibilitas kolom lama/baru --}}
-    <input type="hidden" name="qc_date" id="aliasQcDate" value="{{ $qcDateVal }}">
-    <input type="hidden" name="call_time" id="aliasCallTime" value="{{ $callTimeVal }}">
-    <input type="hidden" name="call_attempt" id="aliasCallAttempt" value="{{ $attemptVal }}">
-    <input type="hidden" name="call_status" id="aliasCallStatus" value="{{ $callStatusVal }}">
-    <input type="hidden" name="status_qc" id="aliasStatusQc" value="{{ $qcStatusVal }}">
-    <input type="hidden" name="billing_status" id="aliasBillingStatus" value="{{ $billingVal }}">
-    <input type="hidden" name="qc_notes" id="aliasQcNotes" value="{{ $notesVal ?: $closeCallVal }}">
+    {{-- 2. LAYOUT 2 KOLOM: KIRI WIZARD 4 LANGKAH, KANAN PRATINJAU DATA --}}
+    <form method="POST" action="{{ $formAction }}" class="ag-wiz-layout" id="agQcWizardForm"
+        data-initial-step="{{ $initialStep }}" data-has-nama="{{ $hasNama ? '1' : '0' }}"
+        data-has-email="{{ $hasEmail ? '1' : '0' }}" data-has-hp="{{ $hasNoHp ? '1' : '0' }}"
+        data-has-alamat="{{ $hasAlamat ? '1' : '0' }}" data-has-paket="{{ $hasPaket ? '1' : '0' }}">
+        @csrf
+        @method('PUT')
 
-    {{-- KOLOM KIRI --}}
-    <div class="ag-wiz-left">
-        {{-- Stepper Bar --}}
-        <div class="ag-wiz-stepper" role="tablist" aria-label="Langkah Validasi QC">
-            <button type="button" class="ag-wiz-step-btn is-active" data-step-target="1">
-                <span class="ag-wiz-step-num">1</span>
-                <span>Panggilan &amp; Status</span>
-            </button>
+        {{-- KOLOM KIRI --}}
+        <div class="ag-wiz-left">
+            {{-- Stepper Bar 4 Langkah --}}
+            <div class="ag-wiz-stepper ag-qc-stepper-4" role="tablist" aria-label="Langkah Validasi QC">
+                <button type="button"
+                    class="ag-wiz-step-btn {{ $initialStep === 1 ? 'is-active' : ($initialStep > 1 ? 'is-done' : '') }}"
+                    data-step-target="1">
+                    <span class="ag-wiz-step-num">1</span>
+                    <span>Panggilan (RNA)</span>
+                </button>
+                <button type="button"
+                    class="ag-wiz-step-btn {{ $initialStep === 2 ? 'is-active' : ($initialStep > 2 ? 'is-done' : '') }}"
+                    data-step-target="2">
+                    <span class="ag-wiz-step-num">2</span>
+                    <span>Data &amp; Layanan</span>
+                </button>
+                <button type="button"
+                    class="ag-wiz-step-btn {{ $initialStep === 3 ? 'is-active' : ($initialStep > 3 ? 'is-done' : '') }}"
+                    data-step-target="3">
+                    <span class="ag-wiz-step-num">3</span>
+                    <span>Info Tagihan</span>
+                </button>
+                <button type="button" class="ag-wiz-step-btn {{ $initialStep === 4 ? 'is-active' : '' }}"
+                    data-step-target="4">
+                    <span class="ag-wiz-step-num">4</span>
+                    <span>Edukasi &amp; Tutup</span>
+                </button>
+            </div>
 
-            <button type="button" class="ag-wiz-step-btn" data-step-target="2">
-                <span class="ag-wiz-step-num">2</span>
-                <span>Verifikasi Paket</span>
-            </button>
+            {{-- Kartu Form Langkah Aktif --}}
+            <section class="card section-card">
+                <div class="card-header">
+                    <div class="card-title-wrap">
+                        <span class="title-accent"></span>
+                        <div>
+                            <h2 id="agWizCardTitle">Percobaan Panggilan (RNA 1&ndash;3) &amp; Salam Perdana</h2>
+                            <p id="agWizCardSub">Catat riwayat panggilan secara berurutan. Jika sudah Tersambung, percobaan
+                                berikutnya otomatis dikunci.</p>
+                        </div>
+                    </div>
+                    <span class="badge badge-neutral" id="agWizStepPill">Langkah {{ $initialStep }} dari 4</span>
+                </div>
 
-            <button type="button" class="ag-wiz-step-btn" data-step-target="3">
-                <span class="ag-wiz-step-num">3</span>
-                <span>Edukasi &amp; Catatan</span>
-            </button>
+                <div class="ag-wiz-card-body">
+                    {{-- LANGKAH 1: PANGGILAN (RNA 1-3) --}}
+                    <div class="ag-wiz-step-pane" data-step-pane="1" {{ $initialStep !== 1 ? 'hidden' : '' }}>
+                        <div class="ag-wiz-grid-2">
+                            <div class="ag-wiz-field">
+                                <label class="ag-wiz-label" for="qcDateInput">Tanggal Pelaksanaan QC <span
+                                        class="ag-wiz-req">*</span></label>
+                                <input type="date" id="qcDateInput" name="tanggal_qc" class="ag-wiz-input"
+                                    value="{{ $qcDateVal }}" required>
+                                @error('tanggal_qc')
+                                    <span class="ag-qc-field-err">{{ $message }}</span>
+                                @enderror
+                            </div>
+
+                            <div class="ag-wiz-field">
+                                <label class="ag-wiz-label" for="weekQcInput">Week QC</label>
+                                <div class="ag-wiz-input-box">
+                                    <input type="text" id="weekQcInput" class="ag-wiz-input" value="{{ $weekQcVal }}"
+                                        readonly>
+                                    <span class="ag-wiz-auto-tag">Otomatis</span>
+                                </div>
+                            </div>
+
+                            <div class="ag-wiz-field ag-wiz-field--full">
+                                <span class="ag-wiz-label">Riwayat Percobaan Panggilan (RNA 1&ndash;3)</span>
+                                <div class="ag-qc-rna-list">
+                                    @for($i = 1; $i <= 3; $i++)
+                                        @php
+                                            $rnaSub = match ($i) {
+                                                1 => 'Call Pertama',
+                                                2 => 'Follow Up 1',
+                                                default => 'Follow Up 2',
+                                            };
+                                        @endphp
+                                        <div class="ag-qc-rna-row" data-rna-row="{{ $i }}">
+                                            <div class="ag-qc-rna-tag">
+                                                <strong>RNA {{ $i }}</strong>
+                                                <span>{{ $rnaSub }}</span>
+                                            </div>
+                                            <div>
+                                                <select name="calls[{{ $i }}][status]" class="rg-select ag-qc-rna-status"
+                                                    data-rna-index="{{ $i }}">
+                                                    <option value="">-- Belum dilakukan --</option>
+                                                    @foreach($callStatusOptions as $optVal => $optLabel)
+                                                        <option value="{{ $optVal }}" {{ $rnaDefaults[$i]['status'] === $optVal ? 'selected' : '' }}>
+                                                            {{ $optLabel }}
+                                                        </option>
+                                                    @endforeach
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <input type="datetime-local" name="calls[{{ $i }}][called_at]"
+                                                    class="ag-wiz-input ag-qc-rna-time" data-rna-index="{{ $i }}"
+                                                    value="{{ $rnaDefaults[$i]['called_at'] }}"
+                                                    aria-label="Waktu panggilan RNA {{ $i }}">
+                                            </div>
+                                            <div class="ag-qc-rna-hint" data-rna-hint="{{ $i }}" hidden></div>
+                                        </div>
+                                    @endfor
+                                </div>
+
+                                @if($extraCalls->isNotEmpty())
+                                    <small style="display:block; margin-top:8px; color:#64748b; font-size:12px;">
+                                        Tercatat juga {{ $extraCalls->count() }} riwayat lama (percobaan ke-4+) yang tidak
+                                        diubah dari formulir ini.
+                                    </small>
+                                @endif
+                            </div>
+
+                            <div class="ag-qc-auto-strip">
+                                <div>
+                                    <strong>Status Akhir Panggilan (Otomatis):</strong>
+                                    <span style="color:#64748b; margin-left:4px;" id="autoCallDesc">Belum ada percobaan
+                                        panggilan.</span>
+                                </div>
+                                <span class="badge badge-neutral" id="autoCallBadge">Belum Dihubungi</span>
+                            </div>
+                        </div>
+
+                        <div class="ag-wiz-footer">
+                            <span class="ag-wiz-required-note">3&times; gagal tersambung tetap berstatus <strong>In
+                                    Progress</strong>.</span>
+                            <div class="ag-wiz-footer-btns">
+                                <button type="submit" class="btn btn-outline ag-wiz-btn-nav">
+                                    <span>Simpan Progres</span>
+                                </button>
+                                <button type="button" class="btn btn-primary ag-wiz-btn-nav" data-go-step="2">
+                                    <span>Lanjut ke Data &amp; Layanan</span>
+                                    <svg class="ag-wiz-btn-icon ag-wiz-icon-next" viewBox="0 0 24 24" fill="none"
+                                        stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+                                        stroke-linejoin="round">
+                                        <path d="M5 12h14" />
+                                        <polyline points="12 5 19 12 12 19" />
+                                    </svg>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    {{-- LANGKAH 2: VALIDASI DATA PELANGGAN & LAYANAN (EXPERIENCE) --}}
+                    <div class="ag-wiz-step-pane" data-step-pane="2" {{ $initialStep !== 2 ? 'hidden' : '' }}>
+                        <div class="ag-qc-info-banner" data-not-connected-banner hidden>
+                            <span>&#9888;</span>
+                            <span>Panggilan belum berstatus <strong>Tersambung</strong>. Kamu tetap bisa langsung menekan
+                                <strong>Simpan Progres</strong> untuk mencatat hasil RNA 1&ndash;3 saja.</span>
+                        </div>
+
+                        <div class="ag-wiz-grid-2 ag-qc-compact-radio">
+                            <div class="ag-qc-section-divider">
+                                <h3>Validasi Data Pelanggan</h3>
+                                <span class="badge badge-neutral" id="autoDataBadge">Belum Diverifikasi</span>
+                            </div>
+
+                            {{-- Nama Pelanggan --}}
+                            <div class="ag-wiz-field ag-wiz-field--full">
+                                <span class="ag-wiz-label">
+                                    Nama Pelanggan
+                                    <span class="ag-qc-ps-val">{{ $hasNama ? $cName : 'Kosong' }}</span>
+                                </span>
+                                @if($hasNama)
+                                    <div class="ag-wiz-radio-row ag-wiz-radio-row--3">
+                                        <label class="ag-wiz-radio-pill">
+                                            <input type="radio" name="validasi_nama" value="valid" {{ $valNama === 'valid' ? 'checked' : '' }}>
+                                            <span>Valid</span>
+                                        </label>
+                                        <label class="ag-wiz-radio-pill">
+                                            <input type="radio" name="validasi_nama" value="perlu_dikoreksi" {{ $valNama === 'perlu_dikoreksi' ? 'checked' : '' }}>
+                                            <span>Perlu Dikoreksi</span>
+                                        </label>
+                                        <label class="ag-wiz-radio-pill">
+                                            <input type="radio" name="validasi_nama" value="belum_diverifikasi" {{ $valNama === 'belum_diverifikasi' ? 'checked' : '' }}>
+                                            <span>Belum Diverifikasi</span>
+                                        </label>
+                                    </div>
+                                @else
+                                    <div class="ag-qc-skip-box">
+                                        <span>Nama kosong pada data PS.</span>
+                                        <span class="badge badge-neutral">Otomatis dilewati</span>
+                                    </div>
+                                @endif
+                            </div>
+
+                            {{-- Email --}}
+                            <div class="ag-wiz-field ag-wiz-field--full">
+                                <span class="ag-wiz-label">
+                                    Email Pelanggan
+                                    <span class="ag-qc-ps-val">{{ $hasEmail ? $cEmail : 'Kosong' }}</span>
+                                </span>
+                                @if($hasEmail)
+                                    <div class="ag-wiz-radio-row ag-wiz-radio-row--3">
+                                        <label class="ag-wiz-radio-pill">
+                                            <input type="radio" name="validasi_email" value="valid" {{ $valEmail === 'valid' ? 'checked' : '' }}>
+                                            <span>Valid</span>
+                                        </label>
+                                        <label class="ag-wiz-radio-pill">
+                                            <input type="radio" name="validasi_email" value="perlu_dikoreksi" {{ $valEmail === 'perlu_dikoreksi' ? 'checked' : '' }}>
+                                            <span>Perlu Dikoreksi</span>
+                                        </label>
+                                        <label class="ag-wiz-radio-pill">
+                                            <input type="radio" name="validasi_email" value="belum_diverifikasi" {{ $valEmail === 'belum_diverifikasi' ? 'checked' : '' }}>
+                                            <span>Belum Diverifikasi</span>
+                                        </label>
+                                    </div>
+                                @else
+                                    <div class="ag-qc-skip-box">
+                                        <span>Email tidak tersedia pada data PS &mdash; tidak menghalangi status Valid Customer
+                                            / Complete.</span>
+                                        <span class="badge badge-neutral">Otomatis dilewati</span>
+                                    </div>
+                                @endif
+                            </div>
+
+                            {{-- Nomor HP Utama --}}
+                            <div class="ag-wiz-field ag-wiz-field--full">
+                                <span class="ag-wiz-label">
+                                    Nomor HP Utama
+                                    <span class="ag-qc-ps-val">{{ $hasNoHp ? $cPhone : 'Kosong' }}</span>
+                                </span>
+                                @if($hasNoHp)
+                                    <div class="ag-wiz-radio-row ag-wiz-radio-row--3">
+                                        <label class="ag-wiz-radio-pill">
+                                            <input type="radio" name="validasi_no_hp" value="valid" {{ $valNoHp === 'valid' ? 'checked' : '' }}>
+                                            <span>Valid</span>
+                                        </label>
+                                        <label class="ag-wiz-radio-pill">
+                                            <input type="radio" name="validasi_no_hp" value="perlu_dikoreksi" {{ $valNoHp === 'perlu_dikoreksi' ? 'checked' : '' }}>
+                                            <span>Perlu Dikoreksi</span>
+                                        </label>
+                                        <label class="ag-wiz-radio-pill">
+                                            <input type="radio" name="validasi_no_hp" value="belum_diverifikasi" {{ $valNoHp === 'belum_diverifikasi' ? 'checked' : '' }}>
+                                            <span>Belum Diverifikasi</span>
+                                        </label>
+                                    </div>
+                                @else
+                                    <div class="ag-qc-skip-box">
+                                        <span>Nomor HP utama kosong pada data PS &mdash; tidak menghalangi status
+                                            Complete.</span>
+                                        <span class="badge badge-neutral">Otomatis dilewati</span>
+                                    </div>
+                                @endif
+                            </div>
+
+                            {{-- Nomor HP Alternatif --}}
+                            <div class="ag-wiz-field ag-wiz-field--full">
+                                <label class="ag-wiz-label" for="altPhoneInput">Nomor HP Alternatif (Opsional)</label>
+                                <input type="text" id="altPhoneInput" name="no_hp_alternatif" class="ag-wiz-input"
+                                    maxlength="255" value="{{ $altPhoneVal }}"
+                                    placeholder="Contoh: 0812xxxxxxxx (atau keterangan pemilik nomor)">
+                                @error('no_hp_alternatif')
+                                    <span class="ag-qc-field-err">{{ $message }}</span>
+                                @enderror
+                            </div>
+
+                            {{-- Alamat Pemasangan --}}
+                            <div class="ag-wiz-field ag-wiz-field--full">
+                                <span class="ag-wiz-label">
+                                    Alamat Pemasangan
+                                    <span
+                                        class="ag-qc-ps-val">{{ $hasAlamat ? \Illuminate\Support\Str::limit($cAlamat, 90) : 'Kosong' }}</span>
+                                </span>
+                                @if($hasAlamat)
+                                    <div class="ag-wiz-radio-row ag-wiz-radio-row--3">
+                                        <label class="ag-wiz-radio-pill">
+                                            <input type="radio" name="validasi_alamat" value="valid" {{ $valAlamat === 'valid' ? 'checked' : '' }}>
+                                            <span>Valid</span>
+                                        </label>
+                                        <label class="ag-wiz-radio-pill">
+                                            <input type="radio" name="validasi_alamat" value="perlu_dikoreksi" {{ $valAlamat === 'perlu_dikoreksi' ? 'checked' : '' }}>
+                                            <span>Perlu Dikoreksi</span>
+                                        </label>
+                                        <label class="ag-wiz-radio-pill">
+                                            <input type="radio" name="validasi_alamat" value="belum_diverifikasi" {{ $valAlamat === 'belum_diverifikasi' ? 'checked' : '' }}>
+                                            <span>Belum Diverifikasi</span>
+                                        </label>
+                                    </div>
+                                @else
+                                    <div class="ag-qc-skip-box">
+                                        <span>Alamat kosong pada data PS &mdash; tidak menghalangi status Complete.</span>
+                                        <span class="badge badge-neutral">Otomatis dilewati</span>
+                                    </div>
+                                @endif
+                            </div>
+
+                            <div class="ag-qc-section-divider" style="margin-top: 14px;">
+                                <h3>Validasi Layanan &amp; Experience</h3>
+                                <span class="badge badge-neutral" id="autoExpBadge">Belum Diverifikasi</span>
+                            </div>
+
+                            {{-- Validasi Paket --}}
+                            <div class="ag-wiz-field ag-wiz-field--full">
+                                <span class="ag-wiz-label">
+                                    Kesesuaian Paket &amp; Tarif
+                                    <span class="ag-qc-ps-val">
+                                        @if($hasPaket)
+                                            {{ $cPaket }}
+                                            @if($cTarif)
+                                                ({{ is_numeric($cTarif) ? 'Rp ' . number_format((float) $cTarif, 0, ',', '.') : $cTarif }})
+                                            @endif
+                                        @else
+                                            Kosong
+                                        @endif
+                                    </span>
+                                </span>
+                                @if($hasPaket)
+                                    <div class="ag-wiz-radio-row ag-wiz-radio-row--3">
+                                        <label class="ag-wiz-radio-pill">
+                                            <input type="radio" name="validasi_paket" value="sesuai" {{ $valPaket === 'sesuai' ? 'checked' : '' }}>
+                                            <span>Sesuai</span>
+                                        </label>
+                                        <label class="ag-wiz-radio-pill">
+                                            <input type="radio" name="validasi_paket" value="tidak_sesuai" {{ $valPaket === 'tidak_sesuai' ? 'checked' : '' }}>
+                                            <span>Tidak Sesuai</span>
+                                        </label>
+                                        <label class="ag-wiz-radio-pill">
+                                            <input type="radio" name="validasi_paket" value="belum_diverifikasi" {{ $valPaket === 'belum_diverifikasi' ? 'checked' : '' }}>
+                                            <span>Belum Diverifikasi</span>
+                                        </label>
+                                    </div>
+                                @else
+                                    <div class="ag-qc-skip-box">
+                                        <span>Paket kosong pada data PS &mdash; tidak menghalangi status Valid Order.</span>
+                                        <span class="badge badge-neutral">Otomatis dilewati</span>
+                                    </div>
+                                @endif
+                            </div>
+
+                            {{-- Validasi Kecepatan --}}
+                            <div class="ag-wiz-field ag-wiz-field--full">
+                                <span class="ag-wiz-label">Kesesuaian Kecepatan &amp; Pengalaman Layanan</span>
+                                <div class="ag-wiz-radio-row ag-wiz-radio-row--3">
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="validasi_kecepatan" value="sesuai" {{ $valKecepatan === 'sesuai' ? 'checked' : '' }}>
+                                        <span>Sesuai</span>
+                                    </label>
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="validasi_kecepatan" value="tidak_sesuai" {{ $valKecepatan === 'tidak_sesuai' ? 'checked' : '' }}>
+                                        <span>Tidak Sesuai</span>
+                                    </label>
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="validasi_kecepatan" value="belum_diverifikasi" {{ $valKecepatan === 'belum_diverifikasi' ? 'checked' : '' }}>
+                                        <span>Belum Diverifikasi</span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="ag-wiz-footer">
+                            <span class="ag-wiz-required-note">Hasil Validasi Data &amp; Experience dihitung
+                                otomatis.</span>
+                            <div class="ag-wiz-footer-btns">
+                                <button type="button" class="btn btn-outline ag-wiz-btn-nav" data-go-step="1">
+                                    <svg class="ag-wiz-btn-icon ag-wiz-icon-prev" viewBox="0 0 24 24" fill="none"
+                                        stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+                                        stroke-linejoin="round">
+                                        <path d="M19 12H5" />
+                                        <polyline points="12 19 5 12 12 5" />
+                                    </svg>
+                                    <span>Sebelumnya</span>
+                                </button>
+                                <button type="button" class="btn btn-primary ag-wiz-btn-nav" data-go-step="3">
+                                    <span>Lanjut ke Info Tagihan</span>
+                                    <svg class="ag-wiz-btn-icon ag-wiz-icon-next" viewBox="0 0 24 24" fill="none"
+                                        stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+                                        stroke-linejoin="round">
+                                        <path d="M5 12h14" />
+                                        <polyline points="12 5 19 12 12 19" />
+                                    </svg>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    {{-- LANGKAH 3: INFO TAGIHAN & PEMAHAMAN BILLING --}}
+                    <div class="ag-wiz-step-pane" data-step-pane="3" {{ $initialStep !== 3 ? 'hidden' : '' }}>
+                        <div class="ag-qc-info-banner" data-not-connected-banner hidden>
+                            <span>&#9888;</span>
+                            <span>Panggilan belum berstatus <strong>Tersambung</strong>. Tahap ini baru perlu diisi jika
+                                pelanggan sudah berhasil dihubungi.</span>
+                        </div>
+
+                        <div class="ag-wiz-grid-2 ag-qc-compact-radio">
+                            <div class="ag-wiz-field ag-wiz-field--full">
+                                <span class="ag-wiz-label">Informasi Biaya Bulanan &amp; PPN</span>
+                                <div class="ag-wiz-radio-row ag-wiz-radio-row--3">
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="info_biaya_bulanan" value="sudah_dijelaskan" {{ $infoBiaya === 'sudah_dijelaskan' ? 'checked' : '' }}>
+                                        <span>Sudah Dijelaskan</span>
+                                    </label>
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="info_biaya_bulanan" value="belum_dijelaskan" {{ $infoBiaya === 'belum_dijelaskan' ? 'checked' : '' }}>
+                                        <span>Belum Dijelaskan</span>
+                                    </label>
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="info_biaya_bulanan" value="tidak_relevan" {{ $infoBiaya === 'tidak_relevan' ? 'checked' : '' }}>
+                                        <span>Tidak Relevan</span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div class="ag-wiz-field ag-wiz-field--full">
+                                <span class="ag-wiz-label">Informasi Siklus Prorata &amp; Tagihan Awal</span>
+                                <div class="ag-wiz-radio-row ag-wiz-radio-row--3">
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="info_siklus_prorata" value="sudah_dijelaskan" {{ $infoProrata === 'sudah_dijelaskan' ? 'checked' : '' }}>
+                                        <span>Sudah Dijelaskan</span>
+                                    </label>
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="info_siklus_prorata" value="belum_dijelaskan" {{ $infoProrata === 'belum_dijelaskan' ? 'checked' : '' }}>
+                                        <span>Belum Dijelaskan</span>
+                                    </label>
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="info_siklus_prorata" value="tidak_relevan" {{ $infoProrata === 'tidak_relevan' ? 'checked' : '' }}>
+                                        <span>Tidak Relevan</span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div class="ag-wiz-field ag-wiz-field--full">
+                                <span class="ag-wiz-label">
+                                    Informasi Nomor Internet / Service ID
+                                    <span class="ag-qc-ps-val">{{ $cSid }}</span>
+                                </span>
+                                <div class="ag-wiz-radio-row ag-wiz-radio-row--3">
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="info_no_internet" value="sudah_dijelaskan" {{ $infoNoInet === 'sudah_dijelaskan' ? 'checked' : '' }}>
+                                        <span>Sudah Dijelaskan</span>
+                                    </label>
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="info_no_internet" value="belum_dijelaskan" {{ $infoNoInet === 'belum_dijelaskan' ? 'checked' : '' }}>
+                                        <span>Belum Dijelaskan</span>
+                                    </label>
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="info_no_internet" value="tidak_relevan" {{ $infoNoInet === 'tidak_relevan' ? 'checked' : '' }}>
+                                        <span>Tidak Relevan</span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div class="ag-qc-auto-strip">
+                                <div>
+                                    <strong>Pemahaman Billing (Otomatis):</strong>
+                                    <span style="color:#64748b; margin-left:4px;">Terhitung <em>Paham</em> jika seluruh poin
+                                        sudah dijelaskan atau tidak relevan.</span>
+                                </div>
+                                <span class="badge badge-neutral" id="autoBillingBadge">Belum Dikonfirmasi</span>
+                            </div>
+                        </div>
+
+                        <div class="ag-wiz-footer">
+                            <span class="ag-wiz-required-note">Langkah 3 dari 4 &bull; Konfirmasi tagihan</span>
+                            <div class="ag-wiz-footer-btns">
+                                <button type="button" class="btn btn-outline ag-wiz-btn-nav" data-go-step="2">
+                                    <svg class="ag-wiz-btn-icon ag-wiz-icon-prev" viewBox="0 0 24 24" fill="none"
+                                        stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+                                        stroke-linejoin="round">
+                                        <path d="M19 12H5" />
+                                        <polyline points="12 19 5 12 12 5" />
+                                    </svg>
+                                    <span>Sebelumnya</span>
+                                </button>
+                                <button type="button" class="btn btn-primary ag-wiz-btn-nav" data-go-step="4">
+                                    <span>Lanjut ke Edukasi &amp; Tutup</span>
+                                    <svg class="ag-wiz-btn-icon ag-wiz-icon-next" viewBox="0 0 24 24" fill="none"
+                                        stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+                                        stroke-linejoin="round">
+                                        <path d="M5 12h14" />
+                                        <polyline points="12 5 19 12 12 19" />
+                                    </svg>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    {{-- LANGKAH 4: EDUKASI, CLOSE CALL & CATATAN --}}
+                    <div class="ag-wiz-step-pane" data-step-pane="4" {{ $initialStep !== 4 ? 'hidden' : '' }}>
+                        <div class="ag-qc-info-banner" data-not-connected-banner hidden>
+                            <span>&#9888;</span>
+                            <span>Panggilan belum berstatus <strong>Tersambung</strong>. Kamu tetap dapat menulis catatan
+                                tambahan lalu simpan sebagai <strong>In Progress</strong>.</span>
+                        </div>
+
+                        <div class="ag-wiz-grid-2 ag-qc-compact-radio">
+                            <div class="ag-wiz-field">
+                                <span class="ag-wiz-label">Edukasi Call Center 188 / 118</span>
+                                <div class="ag-wiz-radio-row">
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="edukasi_118" value="sudah_dijelaskan" {{ $edu118 === 'sudah_dijelaskan' ? 'checked' : '' }}>
+                                        <span>Sudah Dijelaskan</span>
+                                    </label>
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="edukasi_118" value="belum_dijelaskan" {{ $edu118 === 'belum_dijelaskan' ? 'checked' : '' }}>
+                                        <span>Belum Dijelaskan</span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div class="ag-wiz-field">
+                                <span class="ag-wiz-label">Edukasi Aplikasi MyTelkomsel</span>
+                                <div class="ag-wiz-radio-row">
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="edukasi_my_telkomsel" value="sudah_dijelaskan" {{ $eduMyTsel === 'sudah_dijelaskan' ? 'checked' : '' }}>
+                                        <span>Sudah Dijelaskan</span>
+                                    </label>
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="edukasi_my_telkomsel" value="belum_dijelaskan" {{ $eduMyTsel === 'belum_dijelaskan' ? 'checked' : '' }}>
+                                        <span>Belum Dijelaskan</span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div class="ag-wiz-field">
+                                <span class="ag-wiz-label">Edukasi Jadwal Billing &amp; Jatuh Tempo</span>
+                                <div class="ag-wiz-radio-row">
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="edukasi_jadwal_billing" value="sudah_dijelaskan" {{ $eduJadwal === 'sudah_dijelaskan' ? 'checked' : '' }}>
+                                        <span>Sudah Dijelaskan</span>
+                                    </label>
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="edukasi_jadwal_billing" value="belum_dijelaskan" {{ $eduJadwal === 'belum_dijelaskan' ? 'checked' : '' }}>
+                                        <span>Belum Dijelaskan</span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div class="ag-wiz-field">
+                                <span class="ag-wiz-label">Edukasi Larangan Reseller</span>
+                                <div class="ag-wiz-radio-row">
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="edukasi_larangan_reseller" value="sudah_dijelaskan" {{ $eduReseller === 'sudah_dijelaskan' ? 'checked' : '' }}>
+                                        <span>Sudah Dijelaskan</span>
+                                    </label>
+                                    <label class="ag-wiz-radio-pill">
+                                        <input type="radio" name="edukasi_larangan_reseller" value="belum_dijelaskan" {{ $eduReseller === 'belum_dijelaskan' ? 'checked' : '' }}>
+                                        <span>Belum Dijelaskan</span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div class="ag-qc-auto-strip">
+                                <div>
+                                    <strong>Hasil Close Call (Otomatis):</strong>
+                                    <span style="color:#64748b; margin-left:4px;" id="autoCloseCallDesc">0 dari 4 edukasi
+                                        tersampaikan.</span>
+                                </div>
+                                <span class="badge badge-neutral" id="autoCloseCallBadge">Belum Dilakukan</span>
+                            </div>
+
+                            <div class="ag-wiz-field ag-wiz-field--full">
+                                <div class="ag-wiz-label-row">
+                                    <label class="ag-wiz-label" for="catatanQcArea">Catatan Tambahan / Temuan QC
+                                        (Opsional)</label>
+                                    <span class="ag-wiz-meta-count" id="qcNotesCharCount">{{ mb_strlen($notesVal) }} / 2000
+                                        karakter</span>
+                                </div>
+                                <textarea id="catatanQcArea" name="catatan" class="ag-wiz-textarea" rows="3"
+                                    maxlength="2000" style="resize: vertical;"
+                                    placeholder="Tuliskan temuan koreksi data, keluhan pelanggan, atau keterangan panggilan jika ada...">{{ $notesVal }}</textarea>
+                                @error('catatan')
+                                    <span class="ag-qc-field-err">{{ $message }}</span>
+                                @enderror
+                            </div>
+                        </div>
+
+                        <div class="ag-wiz-footer">
+                            <span class="ag-wiz-required-note">Status akhir QC otomatis diset dari seluruh tahapan.</span>
+                            <div class="ag-wiz-footer-btns">
+                                <button type="button" class="btn btn-outline ag-wiz-btn-nav" data-go-step="3">
+                                    <svg class="ag-wiz-btn-icon ag-wiz-icon-prev" viewBox="0 0 24 24" fill="none"
+                                        stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+                                        stroke-linejoin="round">
+                                        <path d="M19 12H5" />
+                                        <polyline points="12 19 5 12 12 5" />
+                                    </svg>
+                                    <span>Sebelumnya</span>
+                                </button>
+                                <button type="submit" class="btn btn-primary ag-wiz-btn-nav">
+                                    <svg class="ag-wiz-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                        stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                        <polyline points="20 6 9 17 4 12" />
+                                    </svg>
+                                    <span>Simpan Hasil QC</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
         </div>
 
-        {{-- Kartu Form Langkah Aktif --}}
-        <section class="card section-card">
+        {{-- KOLOM KANAN: PRATINJAU DATA OTOMATIS --}}
+        <aside class="card section-card ag-wiz-preview">
             <div class="card-header">
                 <div class="card-title-wrap">
                     <span class="title-accent"></span>
                     <div>
-                        <h2 id="agWizCardTitle">Informasi Panggilan &amp; Status Koneksi</h2>
-                        <p id="agWizCardSub">Catat waktu pelaksanaan panggilan, percobaan ke berapa, dan status tersambung.</p>
+                        <h2>Pratinjau Hasil QC</h2>
+                        <p>Terhitung otomatis sebelum disimpan.</p>
                     </div>
                 </div>
-                <span class="badge badge-neutral" id="agWizStepPill">Langkah 1 dari 3</span>
+                <span class="badge badge-warning" id="pvStatusBadge">In Progress</span>
             </div>
 
-            <div class="ag-wiz-card-body">
-                {{-- LANGKAH 1: PANGGILAN & STATUS --}}
-                <div class="ag-wiz-step-pane" data-step-pane="1">
-                    <div class="ag-wiz-grid-2">
-                        <div class="ag-wiz-field">
-                            <label class="ag-wiz-label" for="qcDateInput">Tanggal Pelaksanaan QC <span class="ag-wiz-req">*</span></label>
-                            <input type="date" id="qcDateInput" name="tanggal_qc" class="ag-wiz-input" value="{{ $qcDateVal }}" required>
-                        </div>
-
-                        <div class="ag-wiz-field">
-                            <label class="ag-wiz-label" for="weekQcInput">Week QC</label>
-                            <div class="ag-wiz-input-box">
-                                <input type="text" id="weekQcInput" name="week_qc" class="ag-wiz-input" value="{{ $weekQcVal }}" readonly>
-                                <span class="ag-wiz-auto-tag">Otomatis</span>
-                            </div>
-                        </div>
-
-                        <div class="ag-wiz-field">
-                            <label class="ag-wiz-label" for="callTimeInput">Jam Panggilan <span class="ag-wiz-req">*</span></label>
-                            <input type="time" id="callTimeInput" name="jam_panggilan" class="ag-wiz-input" value="{{ $callTimeVal }}" required>
-                        </div>
-
-                        <div class="ag-wiz-field">
-                            <label class="ag-wiz-label" for="callAttemptSelect">Percobaan Panggilan Ke-</label>
-                            <select id="callAttemptSelect" name="percobaan_ke" class="rg-select">
-                                <option value="1" {{ $attemptVal === '1' ? 'selected' : '' }}>Percobaan Ke-1 (Call Pertama)</option>
-                                <option value="2" {{ $attemptVal === '2' ? 'selected' : '' }}>Percobaan Ke-2 (Follow Up 1)</option>
-                                <option value="3" {{ $attemptVal === '3' ? 'selected' : '' }}>Percobaan Ke-3 (Follow Up 2)</option>
-                                <option value="4" {{ (int) $attemptVal >= 4 ? 'selected' : '' }}>Percobaan Ke-4 atau lebih</option>
-                            </select>
-                        </div>
-
-                        <div class="ag-wiz-field ag-wiz-field--full">
-                            <span class="ag-wiz-label">Status Akhir Panggilan (Final Call Status) <span class="ag-wiz-req">*</span></span>
-                            <div class="ag-wiz-radio-row">
-                                <label class="ag-wiz-radio-pill">
-                                    <input type="radio" name="final_call_status" value="connected" {{ $callStatusVal === 'connected' ? 'checked' : '' }}>
-                                    <span>Tersambung (Connected)</span>
-                                </label>
-                                <label class="ag-wiz-radio-pill">
-                                    <input type="radio" name="final_call_status" value="not_connected" {{ $callStatusVal === 'not_connected' ? 'checked' : '' }}>
-                                    <span>Tidak Tersambung (Not Connected)</span>
-                                </label>
-                            </div>
-                        </div>
-
-                        <div class="ag-wiz-field ag-wiz-field--full">
-                            <span class="ag-wiz-label">Status Pengerjaan QC <span class="ag-wiz-req">*</span></span>
-                            <div class="ag-wiz-radio-row ag-wiz-radio-row--3">
-                                <label class="ag-wiz-radio-pill">
-                                    <input type="radio" name="qc_status" value="complete" {{ $qcStatusVal === 'complete' ? 'checked' : '' }}>
-                                    <span>Sudah QC (Selesai)</span>
-                                </label>
-                                <label class="ag-wiz-radio-pill">
-                                    <input type="radio" name="qc_status" value="in_progress" {{ $qcStatusVal === 'in_progress' ? 'checked' : '' }}>
-                                    <span>In Progress</span>
-                                </label>
-                                <label class="ag-wiz-radio-pill">
-                                    <input type="radio" name="qc_status" value="belum_qc" {{ $qcStatusVal === 'belum_qc' ? 'checked' : '' }}>
-                                    <span>Belum QC</span>
-                                </label>
-                            </div>
-                        </div>
+            <div class="ag-wiz-preview-body">
+                <div class="ag-wiz-highlight-box">
+                    <div class="ag-wiz-hl-top">
+                        <span>Pelanggan PS &bull; {{ $cPhone ?: 'Tanpa No. HP' }}</span>
+                        <strong id="pvCompletionPct">0%</strong>
+                    </div>
+                    <div class="ag-wiz-hl-name">{{ $cName ?: '-' }}</div>
+                    <div class="ag-wiz-hl-sub">
+                        SID: {{ $cSid }} &bull; OID: {{ $cOrderId }}
+                    </div>
+                    <div class="ag-wiz-hl-sub" style="margin-top:2px;">
+                        Tgl PS: {{ $cPsDate ? \Carbon\Carbon::parse($cPsDate)->format('d M Y') : '-' }}
+                        @if($cWilayah) &bull; {{ $cWilayah }} @endif
                     </div>
 
-                    <div class="ag-wiz-footer">
-                        <span class="ag-wiz-required-note">Kolom bertanda <span>*</span> wajib diisi.</span>
-                        <div class="ag-wiz-footer-btns">
-                            <button type="button" class="btn btn-primary ag-wiz-btn-nav" data-go-step="2">
-                                <span>Lanjut ke Verifikasi Paket</span>
-                                <svg class="ag-wiz-btn-icon ag-wiz-icon-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                                    <path d="M5 12h14" />
-                                    <polyline points="12 5 19 12 12 19" />
-                                </svg>
+                    @if($cPhone)
+                        <div class="ag-wiz-hl-actions">
+                            <button type="button" class="ag-wiz-mini-action" id="qcCopyPhoneBtn" data-copy="{{ $cPhone }}">
+                                <span>Salin No. HP</span>
                             </button>
+                            <a href="https://wa.me/{{ $waDigits }}" target="_blank" rel="noopener"
+                                class="ag-wiz-mini-action ag-wiz-mini-action--wa">
+                                <span>WhatsApp</span>
+                            </a>
                         </div>
-                    </div>
-                </div>
-
-                {{-- LANGKAH 2: VERIFIKASI PAKET & KONTAK --}}
-                <div class="ag-wiz-step-pane" data-step-pane="2" hidden>
-                    <div class="ag-wiz-grid-2">
-                        <div class="ag-wiz-field">
-                            <label class="ag-wiz-label">Paket Terdaftar Pelanggan</label>
-                            <div class="ag-wiz-input-box">
-                                <input type="text" class="ag-wiz-input" value="{{ $cPaket }}" readonly>
-                                <span class="ag-wiz-auto-tag">Data PS</span>
-                            </div>
-                        </div>
-
-                        <div class="ag-wiz-field">
-                            <label class="ag-wiz-label" for="altPhoneInput">Nomor HP Alternatif</label>
-                            <input type="text" id="altPhoneInput" name="no_hp_alternatif" class="ag-wiz-input" value="{{ $cPhone2 }}" placeholder="Contoh: 0812xxxxxxxx">
-                        </div>
-
-                        <div class="ag-wiz-field ag-wiz-field--full">
-                            <span class="ag-wiz-label">Kesesuaian Paket &amp; Tarif Bulanan</span>
-                            <div class="ag-wiz-radio-row">
-                                <label class="ag-wiz-radio-pill">
-                                    <input type="radio" name="kesesuaian_paket" value="sesuai" {{ $pkgMatchVal === 'sesuai' ? 'checked' : '' }}>
-                                    <span>Sesuai Penawaran Sales</span>
-                                </label>
-                                <label class="ag-wiz-radio-pill">
-                                    <input type="radio" name="kesesuaian_paket" value="tidak_sesuai" {{ $pkgMatchVal === 'tidak_sesuai' ? 'checked' : '' }}>
-                                    <span>Tidak Sesuai Penawaran</span>
-                                </label>
-                            </div>
-                        </div>
-
-                        <div class="ag-wiz-field ag-wiz-field--full">
-                            <span class="ag-wiz-label">Kondisi Layanan &amp; Perangkat Terpasang</span>
-                            <div class="ag-wiz-radio-row">
-                                <label class="ag-wiz-radio-pill">
-                                    <input type="radio" name="kondisi_pemasangan" value="baik" {{ $instMatchVal === 'baik' ? 'checked' : '' }}>
-                                    <span>Aktif &amp; Berfungsi Normal</span>
-                                </label>
-                                <label class="ag-wiz-radio-pill">
-                                    <input type="radio" name="kondisi_pemasangan" value="kendala" {{ $instMatchVal === 'kendala' ? 'checked' : '' }}>
-                                    <span>Ada Kendala Teknis</span>
-                                </label>
-                            </div>
-                        </div>
-
-                        <div class="ag-wiz-field ag-wiz-field--full">
-                            <label class="ag-wiz-label">Alamat Pemasangan</label>
-                            <div class="ag-wiz-input-box">
-                                <input type="text" class="ag-wiz-input" value="{{ $cAlamat }}" readonly>
-                                <span class="ag-wiz-auto-tag">Lokasi PS</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="ag-wiz-footer">
-                        <span class="ag-wiz-required-note">Langkah 2 dari 3 &bull; Verifikasi layanan</span>
-                        <div class="ag-wiz-footer-btns">
-                            <button type="button" class="btn btn-outline ag-wiz-btn-nav" data-go-step="1">
-                                <svg class="ag-wiz-btn-icon ag-wiz-icon-prev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                                    <path d="M19 12H5" />
-                                    <polyline points="12 19 5 12 12 5" />
-                                </svg>
-                                <span>Sebelumnya</span>
-                            </button>
-                            <button type="button" class="btn btn-primary ag-wiz-btn-nav" data-go-step="3">
-                                <span>Lanjut ke Edukasi &amp; Catatan</span>
-                                <svg class="ag-wiz-btn-icon ag-wiz-icon-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                                    <path d="M5 12h14" />
-                                    <polyline points="12 5 19 12 12 19" />
-                                </svg>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                {{-- LANGKAH 3: EDUKASI BILLING & HASIL CLOSE CALL --}}
-                <div class="ag-wiz-step-pane" data-step-pane="3" hidden>
-                    <div class="ag-wiz-grid-2">
-                        <div class="ag-wiz-field ag-wiz-field--full">
-                            <span class="ag-wiz-label">Status Pemahaman Billing Pelanggan <span class="ag-wiz-req">*</span></span>
-                            <div class="ag-wiz-radio-row ag-wiz-radio-row--3">
-                                <label class="ag-wiz-radio-pill">
-                                    <input type="radio" name="pemahaman_billing" value="paham" {{ $billingVal === 'paham' ? 'checked' : '' }}>
-                                    <span>Sudah Paham</span>
-                                </label>
-                                <label class="ag-wiz-radio-pill">
-                                    <input type="radio" name="pemahaman_billing" value="perlu_edukasi" {{ $billingVal === 'perlu_edukasi' ? 'checked' : '' }}>
-                                    <span>Perlu Diedukasi</span>
-                                </label>
-                                <label class="ag-wiz-radio-pill">
-                                    <input type="radio" name="pemahaman_billing" value="belum_dikonfirmasi" {{ $billingVal === 'belum_dikonfirmasi' ? 'checked' : '' }}>
-                                    <span>Belum Dikonfirmasi</span>
-                                </label>
-                            </div>
-                        </div>
-
-                        <div class="ag-wiz-field ag-wiz-field--full">
-                            <span class="ag-wiz-label">Poin Edukasi yang Disampaikan</span>
-                            <div class="ag-wiz-check-grid">
-                                <label class="ag-wiz-check-pill">
-                                    <input type="checkbox" name="edu_points[]" value="tarif_ppn" {{ $billingVal === 'paham' ? 'checked' : '' }}>
-                                    <span>Tarif paket &amp; PPN 11%</span>
-                                </label>
-                                <label class="ag-wiz-check-pill">
-                                    <input type="checkbox" name="edu_points[]" value="prorata" {{ $billingVal === 'paham' ? 'checked' : '' }}>
-                                    <span>Tagihan prorata &amp; PSB</span>
-                                </label>
-                                <label class="ag-wiz-check-pill">
-                                    <input type="checkbox" name="edu_points[]" value="jatuh_tempo" {{ $billingVal === 'paham' ? 'checked' : '' }}>
-                                    <span>Jatuh tempo tgl 20</span>
-                                </label>
-                            </div>
-                        </div>
-
-                        {{-- Hasil Close Call (Maksimal 80 karakter sesuai validasi server) --}}
-                        <div class="ag-wiz-field ag-wiz-field--full">
-                            <div class="ag-wiz-label-row">
-                                <label class="ag-wiz-label" for="hasilCloseCallInput">Hasil Close Call (Maks. 80 Karakter) <span class="ag-wiz-req">*</span></label>
-                                <span class="ag-wiz-meta-count" id="closeCallCharCount">{{ mb_strlen($closeCallVal) }} / 80 karakter</span>
-                            </div>
-                            <div class="ag-wiz-chips">
-                                <button type="button" class="ag-wiz-chip" data-close-call="Valid - Sesuai & Paham Billing">Valid - Sesuai &amp; Paham</button>
-                                <button type="button" class="ag-wiz-chip" data-close-call="Valid - Sudah Diedukasi Prorata">Valid - Diedukasi Prorata</button>
-                                <button type="button" class="ag-wiz-chip" data-close-call="Follow Up - Tidak Diangkat (RNA)">Tidak Diangkat (RNA)</button>
-                                <button type="button" class="ag-wiz-chip" data-close-call="Follow Up - Nomor Tidak Aktif">Nomor Tidak Aktif</button>
-                                <button type="button" class="ag-wiz-chip" data-close-call="Kendala - Paket Tidak Sesuai">Paket Tidak Sesuai</button>
-                            </div>
-                            <input
-                                type="text"
-                                id="hasilCloseCallInput"
-                                name="hasil_close_call"
-                                class="ag-wiz-input"
-                                maxlength="80"
-                                value="{{ $closeCallVal }}"
-                                placeholder="Pilih chip di atas atau ketik ringkasan singkat (maks. 80 karakter)..."
-                                required>
-                        </div>
-
-                        {{-- Catatan Tambahan Opsional untuk Detail Panjang --}}
-                        <div class="ag-wiz-field ag-wiz-field--full">
-                            <div class="ag-wiz-label-row">
-                                <label class="ag-wiz-label" for="catatanQcArea">Catatan Tambahan QC (Opsional)</label>
-                                <span class="ag-wiz-meta-count" id="qcNotesCharCount">{{ mb_strlen($notesVal) }} karakter</span>
-                            </div>
-                            <textarea
-                                id="catatanQcArea"
-                                name="catatan_qc"
-                                class="ag-wiz-textarea"
-                                rows="3"
-                                style="resize: none;"
-                                placeholder="Tambahkan detail keterangan percakapan jika diperlukan...">{{ $notesVal }}</textarea>
-                        </div>
-                    </div>
-
-                    <div class="ag-wiz-footer">
-                        <span class="ag-wiz-required-note">Kolom bertanda <span>*</span> wajib diisi.</span>
-                        <div class="ag-wiz-footer-btns">
-                            <button type="button" class="btn btn-outline ag-wiz-btn-nav" data-go-step="2">
-                                <svg class="ag-wiz-btn-icon ag-wiz-icon-prev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                                    <path d="M19 12H5" />
-                                    <polyline points="12 19 5 12 12 5" />
-                                </svg>
-                                <span>Sebelumnya</span>
-                            </button>
-                            <button type="submit" class="btn btn-primary ag-wiz-btn-nav">
-                                <svg class="ag-wiz-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                                    <polyline points="20 6 9 17 4 12" />
-                                </svg>
-                                <span>Simpan Hasil QC</span>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </section>
-    </div>
-
-    {{-- KOLOM KANAN: PRATINJAU DATA OTOMATIS --}}
-    <aside class="card section-card ag-wiz-preview">
-        <div class="card-header">
-            <div class="card-title-wrap">
-                <span class="title-accent"></span>
-                <div>
-                    <h2>Pratinjau Data</h2>
-                    <p>Ringkasan otomatis sebelum disimpan.</p>
-                </div>
-            </div>
-            <span class="badge {{ $statusBadge }}" id="pvStatusBadge">{{ $statusLabel }}</span>
-        </div>
-
-        <div class="ag-wiz-preview-body">
-            {{-- Kotak Highlight Pink Pelanggan --}}
-            <div class="ag-wiz-highlight-box">
-                <div class="ag-wiz-hl-top">
-                    <span>Pelanggan PS &bull; {{ $cPhone ?: 'Tanpa No. HP' }}</span>
-                    <strong id="pvCompletionPct">100%</strong>
-                </div>
-                <div class="ag-wiz-hl-name">{{ $cName }}</div>
-                <div class="ag-wiz-hl-sub">
-                    SID: {{ $cSid }} &bull; Tgl PS: {{ $cPsDate ? \Carbon\Carbon::parse($cPsDate)->format('d M Y') : '-' }}
-                </div>
-
-                @if($cPhone)
-                <div class="ag-wiz-hl-actions">
-                    <button type="button" class="ag-wiz-mini-action" id="qcCopyPhoneBtn" data-copy="{{ $cPhone }}">
-                        <span>Salin No. HP</span>
-                    </button>
-                    <a href="https://wa.me/{{ $waDigits }}" target="_blank" rel="noopener" class="ag-wiz-mini-action ag-wiz-mini-action--wa">
-                        <span>WhatsApp</span>
-                    </a>
-                </div>
-                @endif
-            </div>
-
-            {{-- Baris Ringkasan Key-Value --}}
-            <div class="ag-wiz-kv-row">
-                <span>Paket &amp; Tarif</span>
-                <strong>
-                    {{ $cPaket }}
-                    @if($cTarif)
-                    ({{ is_numeric($cTarif) ? 'Rp ' . number_format((float) $cTarif, 0, ',', '.') : $cTarif }})
                     @endif
-                </strong>
+                </div>
+
+                <div class="ag-wiz-kv-row">
+                    <span>Paket &amp; Tarif</span>
+                    <strong>
+                        {{ $cPaket ?: '-' }}
+                        @if($cTarif)
+                            ({{ is_numeric($cTarif) ? 'Rp ' . number_format((float) $cTarif, 0, ',', '.') : $cTarif }})
+                        @endif
+                    </strong>
+                </div>
+
+                <div class="ag-wiz-kv-row">
+                    <span>Tanggal &amp; Week QC</span>
+                    <strong id="pvDateWeek">{{ \Carbon\Carbon::parse($qcDateVal)->format('d M Y') }}
+                        ({{ $weekQcVal }})</strong>
+                </div>
+
+                <div class="ag-wiz-kv-row">
+                    <span>Status Panggilan</span>
+                    <strong id="pvCallStatus">Belum Dihubungi</strong>
+                </div>
+
+                <div class="ag-wiz-kv-row">
+                    <span>Validasi Data</span>
+                    <strong id="pvValData">Belum Diverifikasi</strong>
+                </div>
+
+                <div class="ag-wiz-kv-row">
+                    <span>Validasi Experience</span>
+                    <strong id="pvValExp">Belum Diverifikasi</strong>
+                </div>
+
+                <div class="ag-wiz-kv-row">
+                    <span>Pemahaman Billing</span>
+                    <strong id="pvBilling">Belum Dikonfirmasi</strong>
+                </div>
+
+                <div class="ag-wiz-kv-row">
+                    <span>Hasil Close Call</span>
+                    <strong id="pvCloseCall">Belum Dilakukan</strong>
+                </div>
             </div>
+        </aside>
+    </form>
 
-            <div class="ag-wiz-kv-row">
-                <span>Tanggal &amp; Week QC</span>
-                <strong id="pvDateWeek">{{ \Carbon\Carbon::parse($qcDateVal)->format('d M Y') }} ({{ $weekQcVal }})</strong>
-            </div>
+    @push('scripts')
+        <script>
+            document.addEventListener('DOMContentLoaded', function () {
+                const STEP_META = {
+                    1: {
+                        title: 'Percobaan Panggilan (RNA 1–3) & Salam Perdana',
+                        sub: 'Catat riwayat panggilan secara berurutan. Jika sudah Tersambung, percobaan berikutnya otomatis dikunci.'
+                    },
+                    2: {
+                        title: 'Validasi Data Pelanggan & Layanan',
+                        sub: 'Cocokkan identitas, alamat, paket, dan kecepatan. Field kosong pada data PS otomatis dilewati.'
+                    },
+                    3: {
+                        title: 'Informasi Tagihan & Pemahaman Billing',
+                        sub: 'Catat penjelasan biaya bulanan, siklus prorata, dan nomor internet pelanggan.'
+                    },
+                    4: {
+                        title: 'Edukasi, Close Call & Catatan',
+                        sub: 'Centang poin edukasi yang telah disampaikan. Hasil Close Call dan Status QC dihitung otomatis.'
+                    }
+                };
 
-            <div class="ag-wiz-kv-row">
-                <span>Jam &amp; Percobaan</span>
-                <strong id="pvTimeAttempt">{{ $callTimeVal }} &bull; Ke-{{ $attemptVal }}</strong>
-            </div>
+                const form = document.getElementById('agQcWizardForm');
+                const stepBtns = document.querySelectorAll('.ag-wiz-step-btn');
+                const stepPanes = document.querySelectorAll('.ag-wiz-step-pane');
+                const cardTitle = document.getElementById('agWizCardTitle');
+                const cardSub = document.getElementById('agWizCardSub');
+                const stepPill = document.getElementById('agWizStepPill');
 
-            <div class="ag-wiz-kv-row">
-                <span>Status Koneksi</span>
-                <strong id="pvCallStatus">{{ $callStatusVal === 'connected' ? 'Tersambung' : 'Tidak Tersambung' }}</strong>
-            </div>
+                const hasNama = form?.dataset.hasNama === '1';
+                const hasEmail = form?.dataset.hasEmail === '1';
+                const hasHp = form?.dataset.hasHp === '1';
+                const hasAlamat = form?.dataset.hasAlamat === '1';
+                const hasPaket = form?.dataset.hasPaket === '1';
 
-            <div class="ag-wiz-kv-row">
-                <span>Pemahaman Billing</span>
-                <strong id="pvBilling">{{ $billingVal === 'paham' ? 'Sudah Paham' : ($billingVal === 'perlu_edukasi' ? 'Perlu Diedukasi' : 'Belum Dikonfirmasi') }}</strong>
-            </div>
-
-            <div class="ag-wiz-kv-row">
-                <span>Hasil Close Call</span>
-                <strong id="pvCloseCall">{{ $closeCallVal ?: 'Belum diisi' }}</strong>
-            </div>
-        </div>
-    </aside>
-</form>
-
-@push('scripts')
-<script>
-    document.addEventListener('DOMContentLoaded', function() {
-        const STEP_META = {
-            1: {
-                title: 'Informasi Panggilan & Status Koneksi',
-                sub: 'Catat waktu pelaksanaan panggilan, percobaan ke berapa, dan status tersambung.'
-            },
-            2: {
-                title: 'Verifikasi Paket & Pemasangan',
-                sub: 'Pastikan paket layanan, tarif bulanan, dan kondisi perangkat di lokasi sudah sesuai.'
-            },
-            3: {
-                title: 'Edukasi Billing & Hasil Close Call',
-                sub: 'Konfirmasi pemahaman tagihan pelanggan dan pilih hasil close call (maks. 80 karakter).'
-            }
-        };
-
-        const stepBtns = document.querySelectorAll('.ag-wiz-step-btn');
-        const stepPanes = document.querySelectorAll('.ag-wiz-step-pane');
-        const cardTitle = document.getElementById('agWizCardTitle');
-        const cardSub = document.getElementById('agWizCardSub');
-        const stepPill = document.getElementById('agWizStepPill');
-
-        function setStep(stepNum) {
-            const num = Number(stepNum);
-            stepBtns.forEach(function(btn) {
-                const target = Number(btn.dataset.stepTarget);
-                btn.classList.toggle('is-active', target === num);
-                btn.classList.toggle('is-done', target < num);
-            });
-
-            stepPanes.forEach(function(pane) {
-                pane.hidden = Number(pane.dataset.stepPane) !== num;
-            });
-
-            if (STEP_META[num]) {
-                if (cardTitle) cardTitle.textContent = STEP_META[num].title;
-                if (cardSub) cardSub.textContent = STEP_META[num].sub;
-            }
-            if (stepPill) stepPill.textContent = 'Langkah ' + num + ' dari 3';
-        }
-
-        stepBtns.forEach(btn => btn.addEventListener('click', () => setStep(btn.dataset.stepTarget)));
-        document.querySelectorAll('[data-go-step]').forEach(btn => {
-            btn.addEventListener('click', () => setStep(btn.dataset.goStep));
-        });
-
-        // Update Pratinjau & Alias Otomatis
-        const form = document.getElementById('agQcWizardForm');
-        const dateInput = document.getElementById('qcDateInput');
-        const weekInput = document.getElementById('weekQcInput');
-        const timeInput = document.getElementById('callTimeInput');
-        const attemptSel = document.getElementById('callAttemptSelect');
-        const closeCallInput = document.getElementById('hasilCloseCallInput');
-        const closeCallCount = document.getElementById('closeCallCharCount');
-        const notesArea = document.getElementById('catatanQcArea');
-        const charCount = document.getElementById('qcNotesCharCount');
-
-        const aliasQcDate = document.getElementById('aliasQcDate');
-        const aliasCallTime = document.getElementById('aliasCallTime');
-        const aliasCallAttempt = document.getElementById('aliasCallAttempt');
-        const aliasCallStatus = document.getElementById('aliasCallStatus');
-        const aliasStatusQc = document.getElementById('aliasStatusQc');
-        const aliasBillingStatus = document.getElementById('aliasBillingStatus');
-        const aliasQcNotes = document.getElementById('aliasQcNotes');
-
-        const pvStatusBadge = document.getElementById('pvStatusBadge');
-        const pvCompletionPct = document.getElementById('pvCompletionPct');
-        const pvDateWeek = document.getElementById('pvDateWeek');
-        const pvTimeAttempt = document.getElementById('pvTimeAttempt');
-        const pvCallStatus = document.getElementById('pvCallStatus');
-        const pvBilling = document.getElementById('pvBilling');
-        const pvCloseCall = document.getElementById('pvCloseCall');
-
-        const MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-
-        function syncPreview() {
-            if (dateInput && dateInput.value && weekInput) {
-                const parts = dateInput.value.split('-');
-                const day = parseInt(parts[2] || '1', 10);
-                const mIdx = Math.max(0, parseInt(parts[1] || '1', 10) - 1);
-                const weekStr = 'Week ' + Math.max(1, Math.ceil(day / 7));
-                weekInput.value = weekStr;
-                if (aliasQcDate) aliasQcDate.value = dateInput.value;
-                if (pvDateWeek) {
-                    pvDateWeek.textContent = day + ' ' + MONTHS_ID[mIdx] + ' ' + parts[0] + ' (' + weekStr + ')';
+                function setStep(stepNum) {
+                    const num = Number(stepNum);
+                    stepBtns.forEach(function (btn) {
+                        const target = Number(btn.dataset.stepTarget);
+                        btn.classList.toggle('is-active', target === num);
+                        btn.classList.toggle('is-done', target < num);
+                    });
+                    stepPanes.forEach(function (pane) {
+                        pane.hidden = Number(pane.dataset.stepPane) !== num;
+                    });
+                    if (STEP_META[num]) {
+                        if (cardTitle) cardTitle.textContent = STEP_META[num].title;
+                        if (cardSub) cardSub.textContent = STEP_META[num].sub;
+                    }
+                    if (stepPill) stepPill.textContent = 'Langkah ' + num + ' dari 4';
                 }
-            }
 
-            if (timeInput && aliasCallTime) aliasCallTime.value = timeInput.value || '';
-            if (attemptSel && aliasCallAttempt) aliasCallAttempt.value = attemptSel.value || '1';
+                setStep(form?.dataset.initialStep || 1);
 
-            if (pvTimeAttempt && timeInput && attemptSel) {
-                pvTimeAttempt.textContent = (timeInput.value || '-') + ' \u2022 Ke-' + (attemptSel.value || '1');
-            }
+                stepBtns.forEach(btn => btn.addEventListener('click', () => setStep(btn.dataset.stepTarget)));
+                document.querySelectorAll('[data-go-step]').forEach(btn => {
+                    btn.addEventListener('click', () => setStep(btn.dataset.goStep));
+                });
 
-            const callVal = form?.querySelector('[name="final_call_status"]:checked')?.value;
-            if (aliasCallStatus && callVal) aliasCallStatus.value = callVal;
-            if (pvCallStatus) {
-                pvCallStatus.textContent = callVal === 'not_connected' ? 'Tidak Tersambung' : 'Tersambung';
-            }
+                const dateInput = document.getElementById('qcDateInput');
+                const weekInput = document.getElementById('weekQcInput');
+                const notesArea = document.getElementById('catatanQcArea');
+                const charCount = document.getElementById('qcNotesCharCount');
 
-            const billVal = form?.querySelector('[name="pemahaman_billing"]:checked')?.value;
-            if (aliasBillingStatus && billVal) aliasBillingStatus.value = billVal;
-            if (pvBilling) {
-                pvBilling.textContent = billVal === 'perlu_edukasi' ?
-                    'Perlu Diedukasi' :
-                    (billVal === 'belum_dikonfirmasi' ? 'Belum Dikonfirmasi' : 'Sudah Paham');
-            }
+                const pvStatusBadge = document.getElementById('pvStatusBadge');
+                const pvCompletionPct = document.getElementById('pvCompletionPct');
+                const pvDateWeek = document.getElementById('pvDateWeek');
+                const pvCallStatus = document.getElementById('pvCallStatus');
+                const pvValData = document.getElementById('pvValData');
+                const pvValExp = document.getElementById('pvValExp');
+                const pvBilling = document.getElementById('pvBilling');
+                const pvCloseCall = document.getElementById('pvCloseCall');
 
-            const qcVal = form?.querySelector('[name="qc_status"]:checked')?.value;
-            if (aliasStatusQc && qcVal) aliasStatusQc.value = qcVal;
-            if (pvStatusBadge && qcVal) {
-                pvStatusBadge.className = 'badge ' + (qcVal === 'complete' ? 'badge-success' : (qcVal === 'in_progress' ? 'badge-warning' : 'badge-neutral'));
-                pvStatusBadge.textContent = qcVal === 'complete' ? 'Sudah QC' : (qcVal === 'in_progress' ? 'In Progress' : 'Belum QC');
-            }
+                const autoCallBadge = document.getElementById('autoCallBadge');
+                const autoCallDesc = document.getElementById('autoCallDesc');
+                const autoDataBadge = document.getElementById('autoDataBadge');
+                const autoExpBadge = document.getElementById('autoExpBadge');
+                const autoBillingBadge = document.getElementById('autoBillingBadge');
+                const autoCloseCallBadge = document.getElementById('autoCloseCallBadge');
+                const autoCloseCallDesc = document.getElementById('autoCloseCallDesc');
+                const notConnectedBanners = document.querySelectorAll('[data-not-connected-banner]');
 
-            if (closeCallInput) {
-                if (closeCallInput.value.length > 80) {
-                    closeCallInput.value = closeCallInput.value.slice(0, 80);
+                const MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+                function pad2(n) {
+                    return String(n).padStart(2, '0');
                 }
-                const ccLen = closeCallInput.value.length;
-                if (closeCallCount) closeCallCount.textContent = ccLen + ' / 80 karakter';
-                if (pvCloseCall) pvCloseCall.textContent = closeCallInput.value.trim() || 'Belum diisi';
-            }
 
-            if (notesArea && aliasQcNotes) {
-                aliasQcNotes.value = notesArea.value.trim() || (closeCallInput?.value.trim() || '');
-            }
-            if (charCount && notesArea) {
-                charCount.textContent = notesArea.value.length + ' karakter';
-            }
+                function setBadge(el, text, cls) {
+                    if (!el) return;
+                    el.textContent = text;
+                    el.className = 'badge ' + cls;
+                }
 
-            let score = 0;
-            if (dateInput?.value) score += 20;
-            if (timeInput?.value) score += 15;
-            if (callVal) score += 20;
-            if (qcVal) score += 20;
-            if (billVal) score += 15;
-            if (closeCallInput?.value.trim()) score += 10;
-            if (pvCompletionPct) pvCompletionPct.textContent = score + '%';
-        }
+                function radioVal(name, fallback) {
+                    const checked = form?.querySelector('[name="' + name + '"]:checked');
+                    return checked ? checked.value : fallback;
+                }
 
-        form?.addEventListener('change', syncPreview);
-        form?.addEventListener('input', syncPreview);
-        syncPreview();
+                function updateRnaLocks(changedSelect) {
+                    let prevEmpty = false;
+                    let connectedAt = 0;
 
-        // Jika validasi browser gagal pada langkah tersembunyi, arahkan otomatis ke langkah terkait
-        form?.addEventListener('invalid', function(e) {
-            const pane = e.target.closest('.ag-wiz-step-pane');
-            if (pane && pane.dataset.stepPane) {
-                setStep(pane.dataset.stepPane);
-            }
-        }, true);
+                    for (let i = 1; i <= 3; i++) {
+                        const row = form?.querySelector('[data-rna-row="' + i + '"]');
+                        const sel = form?.querySelector('.ag-qc-rna-status[data-rna-index="' + i + '"]');
+                        const time = form?.querySelector('.ag-qc-rna-time[data-rna-index="' + i + '"]');
+                        const hint = form?.querySelector('[data-rna-hint="' + i + '"]');
+                        if (!row || !sel || !time) continue;
 
-        // Quick-select Hasil Close Call (mengisi langsung, tidak menumpuk > 80 karakter)
-        document.querySelectorAll('[data-close-call]').forEach(function(chip) {
-            chip.addEventListener('click', function() {
-                if (!closeCallInput) return;
-                closeCallInput.value = (this.dataset.closeCall || '').slice(0, 80);
-                closeCallInput.focus();
-                syncPreview();
-            });
-        });
+                        const locked = connectedAt > 0 || prevEmpty;
+                        sel.disabled = locked;
+                        time.disabled = locked;
+                        row.classList.toggle('is-locked', locked);
 
-        // Salin No HP
-        const copyBtn = document.getElementById('qcCopyPhoneBtn');
-        if (copyBtn) {
-            copyBtn.addEventListener('click', function() {
-                navigator.clipboard?.writeText(this.dataset.copy || '');
-                const span = this.querySelector('span');
-                if (span) {
-                    span.textContent = 'Tersalin';
-                    setTimeout(() => {
-                        span.textContent = 'Salin No. HP';
-                    }, 1200);
+                        if (locked) {
+                            row.classList.remove('is-connected', 'is-failed');
+                            if (hint) {
+                                hint.hidden = false;
+                                hint.textContent = connectedAt > 0
+                                    ? 'Sudah tersambung pada RNA ' + connectedAt + ' — percobaan berikutnya tidak diperlukan.'
+                                    : 'Isi RNA ' + (i - 1) + ' terlebih dahulu.';
+                            }
+                            continue;
+                        }
+
+                        if (hint) {
+                            hint.hidden = true;
+                            hint.textContent = '';
+                        }
+
+                        const val = sel.value || '';
+                        row.classList.toggle('is-connected', val === 'connected');
+                        row.classList.toggle('is-failed', val !== '' && val !== 'connected');
+
+                        // Auto-isi timestamp saat status baru dipilih
+                        if (changedSelect === sel && val !== '' && !time.value) {
+                            const now = new Date();
+                            const datePart = (dateInput && dateInput.value)
+                                ? dateInput.value
+                                : (now.getFullYear() + '-' + pad2(now.getMonth() + 1) + '-' + pad2(now.getDate()));
+                            time.value = datePart + 'T' + pad2(now.getHours()) + ':' + pad2(now.getMinutes());
+                        }
+
+                        if (val === 'connected') {
+                            connectedAt = i;
+                        } else if (val === '') {
+                            prevEmpty = true;
+                        }
+                    }
+                }
+
+                function computeAndSync(changedEl) {
+                    updateRnaLocks(changedEl);
+
+                    // Tanggal & Week QC
+                    if (dateInput && dateInput.value && weekInput) {
+                        const parts = dateInput.value.split('-');
+                        const day = parseInt(parts[2] || '1', 10);
+                        const mIdx = Math.max(0, Math.min(11, parseInt(parts[1] || '1', 10) - 1));
+                        const weekStr = 'Week ' + Math.max(1, Math.ceil(day / 7));
+                        weekInput.value = weekStr;
+                        if (pvDateWeek) {
+                            pvDateWeek.textContent = day + ' ' + MONTHS_ID[mIdx] + ' ' + parts[0] + ' (' + weekStr + ')';
+                        }
+                    }
+
+                    // 1. Hitung final_call_status dari RNA 1-3 aktif
+                    let attempts = 0;
+                    let hasConnected = false;
+                    for (let i = 1; i <= 3; i++) {
+                        const sel = form?.querySelector('.ag-qc-rna-status[data-rna-index="' + i + '"]');
+                        if (!sel || sel.disabled || !sel.value) break;
+                        attempts++;
+                        if (sel.value === 'connected') {
+                            hasConnected = true;
+                            break;
+                        }
+                    }
+
+                    let finalCall = 'belum_dihubungi';
+                    let callText = 'Belum Dihubungi';
+                    let callBadgeCls = 'badge-neutral';
+                    let callDesc = 'Belum ada percobaan panggilan.';
+
+                    if (hasConnected) {
+                        finalCall = 'terhubung';
+                        callText = 'Tersambung';
+                        callBadgeCls = 'badge-success';
+                        callDesc = 'Berhasil tersambung pada percobaan ke-' + attempts + '.';
+                    } else if (attempts >= 3) {
+                        finalCall = 'gagal_dihubungi';
+                        callText = 'Gagal Dihubungi (3/3)';
+                        callBadgeCls = 'badge-danger';
+                        callDesc = 'Sudah 3× percobaan dan belum tersambung (status QC tetap In Progress).';
+                    } else if (attempts > 0) {
+                        finalCall = 'in_progress';
+                        callText = 'In Progress (' + attempts + '/3)';
+                        callBadgeCls = 'badge-warning';
+                        callDesc = attempts + ' dari 3 percobaan belum tersambung.';
+                    }
+
+                    setBadge(autoCallBadge, callText, callBadgeCls);
+                    if (autoCallDesc) autoCallDesc.textContent = callDesc;
+                    if (pvCallStatus) pvCallStatus.textContent = callText;
+
+                    notConnectedBanners.forEach(function (b) {
+                        b.hidden = (finalCall === 'terhubung');
+                    });
+
+                    // 2. Hitung hasil_validasi_data
+                    const dataChecks = [];
+                    if (hasNama) dataChecks.push(radioVal('validasi_nama', 'belum_diverifikasi'));
+                    if (hasEmail) dataChecks.push(radioVal('validasi_email', 'belum_diverifikasi'));
+                    if (hasHp) dataChecks.push(radioVal('validasi_no_hp', 'belum_diverifikasi'));
+                    if (hasAlamat) dataChecks.push(radioVal('validasi_alamat', 'belum_diverifikasi'));
+
+                    let dataStatus = 'belum_diverifikasi';
+                    let dataText = 'Belum Diverifikasi';
+                    let dataCls = 'badge-neutral';
+
+                    if (dataChecks.includes('perlu_dikoreksi')) {
+                        dataStatus = 'data_perlu_dikoreksi';
+                        dataText = 'Perlu Dikoreksi';
+                        dataCls = 'badge-danger';
+                    } else if (dataChecks.length > 0 && dataChecks.every(v => v === 'valid')) {
+                        dataStatus = 'valid_customer';
+                        dataText = 'Valid Customer';
+                        dataCls = 'badge-success';
+                    }
+
+                    setBadge(autoDataBadge, dataText, dataCls);
+                    if (pvValData) pvValData.textContent = dataText;
+
+                    // 3. Hitung hasil_validasi_experience
+                    const expChecks = [];
+                    if (hasPaket) expChecks.push(radioVal('validasi_paket', 'belum_diverifikasi'));
+                    expChecks.push(radioVal('validasi_kecepatan', 'belum_diverifikasi'));
+
+                    let expStatus = 'belum_diverifikasi';
+                    let expText = 'Belum Diverifikasi';
+                    let expCls = 'badge-neutral';
+
+                    if (expChecks.includes('tidak_sesuai')) {
+                        expStatus = 'tidak_sesuai';
+                        expText = 'Tidak Sesuai';
+                        expCls = 'badge-danger';
+                    } else if (expChecks.every(v => v === 'sesuai')) {
+                        expStatus = 'valid_order';
+                        expText = 'Valid Order';
+                        expCls = 'badge-success';
+                    }
+
+                    setBadge(autoExpBadge, expText, expCls);
+                    if (pvValExp) pvValExp.textContent = expText;
+
+                    // 4. Hitung pemahaman_billing
+                    const billChecks = [
+                        radioVal('info_biaya_bulanan', 'belum_dijelaskan'),
+                        radioVal('info_siklus_prorata', 'belum_dijelaskan'),
+                        radioVal('info_no_internet', 'belum_dijelaskan')
+                    ];
+                    const billAllDone = billChecks.every(v => v === 'sudah_dijelaskan' || v === 'tidak_relevan');
+                    const billAnyDone = billChecks.some(v => v === 'sudah_dijelaskan' || v === 'tidak_relevan');
+
+                    let billStatus = 'belum_dikonfirmasi';
+                    let billText = 'Belum Dikonfirmasi';
+                    let billCls = 'badge-neutral';
+
+                    if (billAllDone) {
+                        billStatus = 'paham';
+                        billText = 'Sudah Paham';
+                        billCls = 'badge-success';
+                    } else if (billAnyDone) {
+                        billStatus = 'perlu_diedukasi';
+                        billText = 'Perlu Diedukasi';
+                        billCls = 'badge-warning';
+                    }
+
+                    setBadge(autoBillingBadge, billText, billCls);
+                    if (pvBilling) pvBilling.textContent = billText;
+
+                    // 5. Hitung hasil_close_call dari 4 edukasi
+                    const eduChecks = [
+                        radioVal('edukasi_118', 'belum_dijelaskan'),
+                        radioVal('edukasi_my_telkomsel', 'belum_dijelaskan'),
+                        radioVal('edukasi_jadwal_billing', 'belum_dijelaskan'),
+                        radioVal('edukasi_larangan_reseller', 'belum_dijelaskan')
+                    ];
+                    const eduDone = eduChecks.filter(v => v === 'sudah_dijelaskan').length;
+
+                    let closeStatus = 'belum_dilakukan';
+                    let closeText = 'Belum Dilakukan';
+                    let closeCls = 'badge-neutral';
+
+                    if (eduDone === 4) {
+                        closeStatus = 'edukasi_tersampaikan';
+                        closeText = 'Edukasi Tersampaikan';
+                        closeCls = 'badge-success';
+                    } else if (eduDone > 0) {
+                        closeStatus = 'perlu_edukasi';
+                        closeText = 'Perlu Edukasi (' + eduDone + '/4)';
+                        closeCls = 'badge-warning';
+                    }
+
+                    setBadge(autoCloseCallBadge, closeText, closeCls);
+                    if (autoCloseCallDesc) autoCloseCallDesc.textContent = eduDone + ' dari 4 edukasi tersampaikan.';
+                    if (pvCloseCall) pvCloseCall.textContent = closeText;
+
+                    // 6. Hitung qc_status & progres persentase (5 tahap x 20%)
+                    let pct = 0;
+                    if (finalCall === 'terhubung') pct += 20;
+                    if (dataStatus === 'valid_customer') pct += 20;
+                    if (expStatus === 'valid_order') pct += 20;
+                    if (billStatus === 'paham') pct += 20;
+                    if (closeStatus === 'edukasi_tersampaikan') pct += 20;
+
+                    if (pvCompletionPct) pvCompletionPct.textContent = pct + '%';
+
+                    const isComplete = pct === 100;
+                    setBadge(pvStatusBadge, isComplete ? 'Complete' : 'In Progress', isComplete ? 'badge-success' : 'badge-warning');
+
+                    if (charCount && notesArea) {
+                        charCount.textContent = notesArea.value.length + ' / 2000 karakter';
+                    }
+                }
+
+                form?.addEventListener('change', function (e) {
+                    computeAndSync(e.target);
+                });
+                form?.addEventListener('input', function (e) {
+                    computeAndSync(e.target);
+                });
+                computeAndSync(null);
+
+                form?.addEventListener('invalid', function (e) {
+                    const pane = e.target.closest('.ag-wiz-step-pane');
+                    if (pane && pane.dataset.stepPane) {
+                        setStep(pane.dataset.stepPane);
+                    }
+                }, true);
+
+                // Salin No HP
+                const copyBtn = document.getElementById('qcCopyPhoneBtn');
+                if (copyBtn) {
+                    copyBtn.addEventListener('click', function () {
+                        navigator.clipboard?.writeText(this.dataset.copy || '');
+                        const span = this.querySelector('span');
+                        if (span) {
+                            span.textContent = 'Tersalin';
+                            setTimeout(() => {
+                                span.textContent = 'Salin No. HP';
+                            }, 1200);
+                        }
+                    });
                 }
             });
-        }
-    });
-</script>
-@endpush
+        </script>
+    @endpush
 @endsection

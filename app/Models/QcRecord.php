@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class QcRecord extends Model
 {
@@ -37,8 +38,22 @@ class QcRecord extends Model
         'updated_by',
     ];
 
+    protected $casts = [
+        'tanggal_qc' => 'date',
+    ];
+
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Customer::class);
+    }
+
+    public function qcByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'qc_by');
+    }
+
+    public function calls(): HasMany
+    {
+        return $this->hasMany(QcCall::class)->orderBy('attempt_no');
     }
 }

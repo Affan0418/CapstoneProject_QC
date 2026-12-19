@@ -65,7 +65,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         });
 
     // Gabungkan ke dalam grup middleware & prefix agency yang sudah ada di routes/web.php
-    Route::middleware(['auth'])->prefix('agency')->name('agency.')->group(function () {
+    Route::middleware(['auth', 'active', 'role:agency'])->prefix('agency')->name('agency.')->group(function () {
         Route::get('/dashboard', [AgencyDashboardController::class, 'index'])->name('dashboard');
 
         Route::get('/customers', [AgencyCustomerController::class, 'index'])->name('customers.index');
