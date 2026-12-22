@@ -7,11 +7,15 @@ return new class extends Migration
 {
     public function up(): void
     {
-        DB::statement("ALTER TABLE qc_records MODIFY hasil_close_call VARCHAR(100) NULL");
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement("ALTER TABLE qc_records MODIFY hasil_close_call VARCHAR(100) NULL");
+        }
     }
 
     public function down(): void
     {
-        DB::statement("ALTER TABLE qc_records MODIFY hasil_close_call VARCHAR(30) NULL");
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement("ALTER TABLE qc_records MODIFY hasil_close_call VARCHAR(30) NULL");
+        }
     }
 };
