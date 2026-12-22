@@ -8,8 +8,9 @@
         $qc = $customer->qcRecord;
         $qcStatusRaw = strtolower(trim((string) ($qc?->qc_status ?? '')));
         $callStatusRaw = strtolower(trim((string) ($qc?->final_call_status ?? '')));
+        $isDone = in_array($qcStatusRaw, ['complete', 'selesai', 'done', 'sudah_qc', 'sudah qc'], true);
 
-        if (in_array($qcStatusRaw, ['complete', 'sudah qc', 'sudah_qc'], true)) {
+        if ($isDone) {
             $statusLabel = 'QC Complete';
             $statusClass = 'badge-success';
             $stepStage = 3;
@@ -30,6 +31,34 @@
             'belum_dihubungi', '' => 'Belum Dihubungi',
             default => ucwords(str_replace('_', ' ', $callStatusRaw)),
         };
+
+        $ownerRole = strtolower(trim((string) ($qc?->qcByUser?->role ?? '')));
+        $ownerRoleLabel = match ($ownerRole) {
+            'region' => 'Region',
+            'admin_branch' => 'Branch',
+            'agency' => 'Agency',
+            default => null,
+        };
+        $qcByName = $qc?->qcByUser?->name ?? '—';
+        $isLockedByRegion = $ownerRole === 'region';
+        $hasQcActivity = ! empty($qc?->qc_by)
+            || $isDone
+            || ($callStatusRaw !== '' && $callStatusRaw !== 'belum_dihubungi');
+
+        if ($isLockedByRegion) {
+            $qcBtnLabel = 'Lihat QC';
+            $qcBtnClass = 'btn-outline';
+        } elseif ($hasQcActivity) {
+            $qcBtnLabel = 'Edit QC';
+            $qcBtnClass = 'btn-primary';
+        } else {
+            $qcBtnLabel = 'Input QC';
+            $qcBtnClass = 'btn-primary';
+        }
+
+        $qcUrl = \Illuminate\Support\Facades\Route::has('branch.customers.qc.edit')
+            ? route('branch.customers.qc.edit', ['customer' => $customer->id, 'return_to' => request()->fullUrl()])
+            : null;
 
         $qcCalls = collect($qc?->calls ?? [])->sortBy('attempt_no')->values();
 
@@ -199,13 +228,19 @@
         unset($group, $item);
 
         $qcPercent = $totalQcItems > 0 ? (int) round(($passedQcItems / $totalQcItems) * 100) : 0;
-        $qcByName = $qc?->qcByUser?->name ?? '—';
     @endphp
 
     <style>
         .badge-danger {
             background: #fee2e2;
             color: #b91c1c;
+        }
+
+        .show-hero-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
         }
 
         .qc-calls-section {
@@ -298,12 +333,23 @@
                     <span class="badge {{ $statusClass }}">{{ $statusLabel }}</span>
                 </div>
             </div>
-            <div class="hero-actions-right">
+            <div class="hero-actions-right show-hero-actions">
+                @if ($qcUrl)
+                    <a href="{{ $qcUrl }}" class="btn {{ $qcBtnClass }}">
+                        {{ $qcBtnLabel }}
+                    </a>
+                @endif
                 <a href="{{ route('branch.customers.index') }}" class="btn btn-outline">
                     ← Kembali ke Daftar
                 </a>
             </div>
         </section>
+
+        @if (session('success'))
+            <div class="branch-alert branch-alert--success" role="status">
+                <strong>Berhasil.</strong> {{ session('success') }}
+            </div>
+        @endif
 
         <section class="card show-stepper-card" aria-label="Progres tahapan Quality Control">
             <div class="show-stepper">
@@ -568,9 +614,22 @@
                 <div class="branch-card__header create-card-head">
                     <div>
                         <h2>Ringkasan Hasil Quality Control</h2>
-                        <p>Hanya baca (read-only) — diisi oleh tim Quality Control Agency.</p>
+                        <p>
+                            @if ($isLockedByRegion)
+                                Terkunci (read-only) — sudah diverifikasi oleh tim <strong>Region</strong>.
+                            @elseif ($qc?->qc_by)
+                                Terakhir diisi oleh <strong>{{ $qcByName }}</strong>{{ $ownerRoleLabel ? ' (' . $ownerRoleLabel . ')' : '' }}.
+                            @else
+                                Belum ada petugas QC yang mengisi data ini.
+                            @endif
+                        </p>
                     </div>
-                    <span class="badge {{ $statusClass }}">{{ $statusLabel }}</span>
+                    <div class="show-hero-actions">
+                        <span class="badge {{ $statusClass }}">{{ $statusLabel }}</span>
+                        @if ($qcUrl)
+                            <a href="{{ $qcUrl }}" class="btn btn-sm {{ $qcBtnClass }}">{{ $qcBtnLabel }}</a>
+                        @endif
+                    </div>
                 </div>
 
                 <div class="qc-overview-banner">
@@ -586,7 +645,10 @@
 
                     <div class="qc-officer-pills">
                         <div><span>PIC QC</span><strong>{{ $qc?->pic_qc ?: '—' }}</strong></div>
-                        <div><span>QC By</span><strong>{{ $qcByName }}</strong></div>
+                        <div>
+                            <span>QC By</span>
+                            <strong>{{ $qcByName }}{{ $ownerRoleLabel ? ' (' . $ownerRoleLabel . ')' : '' }}</strong>
+                        </div>
                         <div><span>Tanggal
                                 QC</span><strong>{{ $qc?->tanggal_qc ? \Illuminate\Support\Carbon::parse($qc->tanggal_qc)->format('d M Y') : '—' }}</strong>
                         </div>
@@ -610,7 +672,7 @@
                     <div class="qc-calls-head">
                         <div>
                             <h3>Riwayat Percobaan Panggilan (RNA)</h3>
-                            <p>Rekam jejak upaya outbound call yang dicatat tim QC Agency.</p>
+                            <p>Rekam jejak upaya outbound call yang dicatat petugas Quality Control.</p>
                         </div>
                         <span class="badge badge-neutral">{{ $qcCalls->count() }} Percobaan</span>
                     </div>

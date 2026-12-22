@@ -21,6 +21,7 @@ class RegionReportController extends Controller
         $qcStatus             = $ctx['qcStatus'];
         $billingStatus        = $ctx['billingStatus'];
         $selectedPeriod       = $ctx['selectedPeriod'];
+        $search               = $ctx['search'];
         $branches             = $ctx['branches'];
         $agencies             = $ctx['agencies'];
         $periods              = $ctx['periods'];
@@ -52,6 +53,7 @@ class RegionReportController extends Controller
                 'qcStatus',
                 'billingStatus',
                 'selectedPeriod',
+                'search',
                 'selectedBranchName',
                 'selectedAgencyName',
                 'selectedQcLabel',
@@ -68,7 +70,6 @@ class RegionReportController extends Controller
 
         $calledIds = $this->getCalledIds($ctx['callLookupMode']);
 
-        // Hitung KPI dari seluruh data terfilter (konsisten dengan Dashboard Region)
         $statCols = ['customers.id'];
         if ($ctx['hasQcTable']) {
             $statCols[] = 'qc_records.id as qc_id';
@@ -95,7 +96,6 @@ class RegionReportController extends Controller
             fn ($row) => $this->classifyBillingStatus($row->pemahaman_billing ?? null)['stage'] === 'perlu_diedukasi'
         )->count();
 
-        // Paginasi tabel laporan (15 baris per halaman) + dekorasi label status seragam
         $reports = (clone $baseQuery)
             ->orderByDesc('customers.id')
             ->paginate(15)
@@ -114,6 +114,7 @@ class RegionReportController extends Controller
             'qcStatus',
             'billingStatus',
             'selectedPeriod',
+            'search',
             'selectedBranchName',
             'selectedAgencyName',
             'selectedQcLabel',
@@ -152,7 +153,6 @@ class RegionReportController extends Controller
 
         $callback = function () use ($records) {
             $file = fopen('php://output', 'w');
-            // BOM UTF-8 agar rapi saat dibuka di Microsoft Excel
             fprintf($file, chr(0xEF) . chr(0xBB) . chr(0xBF));
 
             fputcsv($file, [
@@ -225,35 +225,35 @@ class RegionReportController extends Controller
     {
         $branchId = $request->filled('branch_id') ? (int) $request->input('branch_id') : null;
         $agencyId = $request->filled('agency_id') ? (int) $request->input('agency_id') : null;
+        $search   = trim((string) $request->input('q', $request->input('search', '')));
 
-        // Normalisasi filter Status QC (kompatibel parameter lama & baru)
         $rawQcStatus = strtolower(trim((string) $request->input('qc_status', $request->input('status_qc', ''))));
         $qcStatus = match ($rawQcStatus) {
-            'complete', 'selesai', 'done', 'sudah_qc'     => 'complete',
-            'in_progress', 'in progress', 'progress', 'proses' => 'in_progress',
-            'belum_qc', 'belum', 'belum_dihubungi'        => 'belum_qc',
-            default                                       => '',
+            'complete', 'selesai', 'done', 'sudah_qc', 'sudah qc' => 'complete',
+            'in_progress', 'in progress', 'progress', 'proses'    => 'in_progress',
+            'belum_qc', 'belum', 'belum_dihubungi'                => 'belum_qc',
+            default                                               => '',
         };
 
-        // Normalisasi filter Pemahaman Billing (terima billing_status maupun pemahaman_billing)
         $rawBilling = strtolower(trim((string) $request->input('billing_status', $request->input('pemahaman_billing', ''))));
         $billingStatus = match ($rawBilling) {
-            'paham', 'sudah_paham'                                                   => 'paham',
-            'perlu_edukasi', 'perlu_diedukasi', 'perlu edukasi', 'perlu diedukasi', 'edukasi' => 'perlu_edukasi',
-            'belum_dikonfirmasi', 'belum'                                            => 'belum_dikonfirmasi',
-            default                                                                  => '',
+            'paham', 'sudah_paham'                                                            => 'paham',
+            'perlu_edukasi', 'perlu_diedukasi', 'perlu edukasi', 'perlu diedukasi', 'edukasi' => 'perlu_diedukasi',
+            'belum_dikonfirmasi', 'belum'                                                     => 'belum_dikonfirmasi',
+            default                                                                           => '',
         };
 
-        // Terima 'month' (dipakai Blade), fallback ke 'periode' / 'periode_ps'; default 'all'
         $selectedPeriod = trim((string) $request->input(
             'month',
             $request->input('periode', $request->input('periode_ps', 'all'))
         ));
-        if ($selectedPeriod === '') {
+        if (
+            $selectedPeriod === ''
+            || ($selectedPeriod !== 'all' && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $selectedPeriod) !== 1)
+        ) {
             $selectedPeriod = 'all';
         }
 
-        // 1. Master Branches
         $allBranches     = collect();
         $branches        = collect();
         $hasBranchActive = Schema::hasTable('branches') && Schema::hasColumn('branches', 'is_active');
@@ -270,7 +270,6 @@ class RegionReportController extends Controller
             $branchId = null;
         }
 
-        // 2. Master Agencies (cascading mengikuti Area / Branch terpilih)
         $allAgencies    = collect();
         $activeAgencies = collect();
         if (Schema::hasTable('agencies')) {
@@ -315,12 +314,10 @@ class RegionReportController extends Controller
             }
         }
 
-        // Auto-reset agency_id jika tidak terhubung ke branch aktif
         if ($agencyId !== null && ! $agencies->contains(fn ($ag) => (int) $ag->id === $agencyId)) {
             $agencyId = null;
         }
 
-        // 3. Opsi Periode PS dinamis dari kolom customers.tanggal_ps
         $periods = collect();
         if (Schema::hasTable('customers') && Schema::hasColumn('customers', 'tanggal_ps')) {
             $periods = DB::table('customers')
@@ -340,17 +337,19 @@ class RegionReportController extends Controller
                 ->values()
                 ->map(fn ($ym) => [
                     'value' => $ym,
-                    'label' => Carbon::createFromFormat('Y-m-d', $ym . '-01')
+                    'label' => Carbon::createFromFormat('!Y-m', $ym)
+                        ->startOfMonth()
                         ->locale('id')
                         ->translatedFormat('F Y'),
                 ]);
         }
 
-        // Deteksi skema qc_records & qc_calls
         $hasQcTable      = Schema::hasTable('qc_records');
         $hasQcStatusCol  = $hasQcTable && Schema::hasColumn('qc_records', 'qc_status');
         $hasFinalCallCol = $hasQcTable && Schema::hasColumn('qc_records', 'final_call_status');
         $hasBillingCol   = $hasQcTable && Schema::hasColumn('qc_records', 'pemahaman_billing');
+        $hasQcByCol      = $hasQcTable && Schema::hasColumn('qc_records', 'qc_by');
+        $hasUsersTable   = Schema::hasTable('users');
 
         $callLookupMode = null;
         if (Schema::hasTable('qc_calls')) {
@@ -361,7 +360,6 @@ class RegionReportController extends Controller
             }
         }
 
-        // Label metadata dinamis untuk Hero Banner
         $selectedBranchName   = $branchId !== null ? ($branchMap->get($branchId) ?? null) : null;
         $selectedAgencyName   = $agencyId !== null ? ($agencyMap->get($agencyId) ?? null) : null;
         $selectedQcLabel      = match ($qcStatus) {
@@ -372,7 +370,7 @@ class RegionReportController extends Controller
         };
         $selectedBillingLabel = match ($billingStatus) {
             'paham'              => 'Sudah Paham',
-            'perlu_edukasi'      => 'Perlu Diedukasi',
+            'perlu_diedukasi'    => 'Perlu Diedukasi',
             'belum_dikonfirmasi' => 'Belum Dikonfirmasi',
             default              => 'Semua Status Billing',
         };
@@ -386,7 +384,8 @@ class RegionReportController extends Controller
             || ($agencyId !== null)
             || ($qcStatus !== '')
             || ($billingStatus !== '')
-            || ($selectedPeriod !== 'all');
+            || ($selectedPeriod !== 'all')
+            || ($search !== '');
 
         return compact(
             'branches',
@@ -399,6 +398,7 @@ class RegionReportController extends Controller
             'qcStatus',
             'billingStatus',
             'selectedPeriod',
+            'search',
             'selectedBranchName',
             'selectedAgencyName',
             'selectedQcLabel',
@@ -409,6 +409,8 @@ class RegionReportController extends Controller
             'hasQcStatusCol',
             'hasFinalCallCol',
             'hasBillingCol',
+            'hasQcByCol',
+            'hasUsersTable',
             'callLookupMode'
         );
     }
@@ -421,15 +423,16 @@ class RegionReportController extends Controller
 
         $query = DB::table('customers');
 
-        if (Schema::hasTable('branches') && Schema::hasColumn('customers', 'branch_id')) {
+        $hasBranchesJoin = Schema::hasTable('branches') && Schema::hasColumn('customers', 'branch_id');
+        if ($hasBranchesJoin) {
             $query->leftJoin('branches', 'branches.id', '=', 'customers.branch_id');
         }
 
-        if (Schema::hasTable('agencies') && Schema::hasColumn('customers', 'agency_id')) {
+        $hasAgenciesJoin = Schema::hasTable('agencies') && Schema::hasColumn('customers', 'agency_id');
+        if ($hasAgenciesJoin) {
             $query->leftJoin('agencies', 'agencies.id', '=', 'customers.agency_id');
         }
 
-        // Ambil 1 qc_records terbaru per customer_id agar pagination & KPI bebas duplikat
         if ($ctx['hasQcTable']) {
             $latestQcSub = DB::table('qc_records')
                 ->selectRaw('MAX(id) as id, customer_id')
@@ -440,7 +443,11 @@ class RegionReportController extends Controller
             })->leftJoin('qc_records', 'qc_records.id', '=', 'latest_qc.id');
         }
 
-        // Filter Branch & Agency
+        $hasQcUsersJoin = $ctx['hasQcTable'] && $ctx['hasQcByCol'] && $ctx['hasUsersTable'];
+        if ($hasQcUsersJoin) {
+            $query->leftJoin('users as qc_users', 'qc_users.id', '=', 'qc_records.qc_by');
+        }
+
         if ($ctx['branchId'] !== null && Schema::hasColumn('customers', 'branch_id')) {
             $query->where('customers.branch_id', $ctx['branchId']);
         }
@@ -448,7 +455,6 @@ class RegionReportController extends Controller
             $query->where('customers.agency_id', $ctx['agencyId']);
         }
 
-        // Filter Periode PS
         if (
             $ctx['selectedPeriod'] !== 'all'
             && Schema::hasColumn('customers', 'tanggal_ps')
@@ -459,11 +465,36 @@ class RegionReportController extends Controller
                   ->whereMonth('customers.tanggal_ps', (int) $month);
         }
 
-        // Filter Status QC (sinkron dengan logika Dashboard Region)
+        $searchableCustomerCols = array_values(array_filter(
+            ['nama_pelanggan', 'service_id', 'order_id', 'no_hp_utama', 'kode_sf', 'nama_sf'],
+            fn ($col) => Schema::hasColumn('customers', $col)
+        ));
+
+        if ($ctx['search'] !== '' && (! empty($searchableCustomerCols) || $hasBranchesJoin || $hasAgenciesJoin)) {
+            $keyword = $ctx['search'];
+            $query->where(function ($q) use ($keyword, $searchableCustomerCols, $hasBranchesJoin, $hasAgenciesJoin) {
+                $first = true;
+                foreach ($searchableCustomerCols as $col) {
+                    $method = $first ? 'where' : 'orWhere';
+                    $q->{$method}("customers.{$col}", 'like', "%{$keyword}%");
+                    $first = false;
+                }
+                if ($hasBranchesJoin) {
+                    $method = $first ? 'where' : 'orWhere';
+                    $q->{$method}('branches.name', 'like', "%{$keyword}%");
+                    $first = false;
+                }
+                if ($hasAgenciesJoin) {
+                    $method = $first ? 'where' : 'orWhere';
+                    $q->{$method}('agencies.name', 'like', "%{$keyword}%");
+                }
+            });
+        }
+
         if ($ctx['qcStatus'] !== '' && $ctx['hasQcTable'] && $ctx['hasQcStatusCol']) {
-            $completeSql  = "LOWER(TRIM(COALESCE(qc_records.qc_status, ''))) IN ('complete', 'selesai', 'done', 'sudah_qc')";
-            $notComplete  = "LOWER(TRIM(COALESCE(qc_records.qc_status, ''))) NOT IN ('complete', 'selesai', 'done', 'sudah_qc')";
-            $attemptedSql = "LOWER(TRIM(COALESCE(qc_records.final_call_status, ''))) IN ('terhubung', 'connected', 'gagal_dihubungi', 'not_connected', 'not connected')";
+            $completeSql  = "LOWER(TRIM(COALESCE(qc_records.qc_status, ''))) IN ('complete', 'selesai', 'done', 'sudah_qc', 'sudah qc')";
+            $notComplete  = "LOWER(TRIM(COALESCE(qc_records.qc_status, ''))) NOT IN ('complete', 'selesai', 'done', 'sudah_qc', 'sudah qc')";
+            $attemptedSql = "LOWER(TRIM(COALESCE(qc_records.final_call_status, ''))) NOT IN ('', 'belum_dihubungi')";
             $progressSql  = "LOWER(TRIM(COALESCE(qc_records.qc_status, ''))) IN ('in progress', 'in_progress', 'proses')";
 
             $hasCallSignals = $ctx['hasFinalCallCol'] || $ctx['callLookupMode'] !== null;
@@ -523,18 +554,16 @@ class RegionReportController extends Controller
             }
         }
 
-        // Filter Pemahaman Billing
         if ($ctx['billingStatus'] !== '' && $ctx['hasQcTable'] && $ctx['hasBillingCol']) {
             if ($ctx['billingStatus'] === 'paham') {
                 $query->whereRaw("LOWER(TRIM(COALESCE(qc_records.pemahaman_billing, ''))) IN ('paham', 'sudah_paham')");
-            } elseif ($ctx['billingStatus'] === 'perlu_edukasi') {
+            } elseif ($ctx['billingStatus'] === 'perlu_diedukasi') {
                 $query->whereRaw("LOWER(TRIM(COALESCE(qc_records.pemahaman_billing, ''))) IN ('perlu_diedukasi', 'perlu diedukasi', 'perlu_edukasi', 'perlu edukasi')");
             } elseif ($ctx['billingStatus'] === 'belum_dikonfirmasi') {
                 $query->whereRaw("LOWER(TRIM(COALESCE(qc_records.pemahaman_billing, ''))) NOT IN ('paham', 'sudah_paham', 'perlu_diedukasi', 'perlu diedukasi', 'perlu_edukasi', 'perlu edukasi')");
             }
         }
 
-        // Susun kolom select sesuai model Customer & QcRecord
         $selects = ['customers.id'];
         foreach ([
             'service_id',
@@ -551,15 +580,16 @@ class RegionReportController extends Controller
             }
         }
 
-        if (Schema::hasTable('branches') && Schema::hasColumn('customers', 'branch_id')) {
+        if ($hasBranchesJoin) {
             $selects[] = 'branches.name as branch_name';
         }
-        if (Schema::hasTable('agencies') && Schema::hasColumn('customers', 'agency_id')) {
+        if ($hasAgenciesJoin) {
             $selects[] = 'agencies.name as agency_name';
         }
         if ($ctx['hasQcTable']) {
             $selects[] = 'qc_records.id as qc_id';
             foreach ([
+                'qc_by',
                 'qc_status',
                 'final_call_status',
                 'pemahaman_billing',
@@ -570,6 +600,12 @@ class RegionReportController extends Controller
                 if (Schema::hasColumn('qc_records', $qCol)) {
                     $selects[] = "qc_records.{$qCol}";
                 }
+            }
+        }
+        if ($hasQcUsersJoin) {
+            $selects[] = 'qc_users.name as qc_by_name';
+            if (Schema::hasColumn('users', 'role')) {
+                $selects[] = 'qc_users.role as qc_by_role';
             }
         }
 
@@ -600,14 +636,12 @@ class RegionReportController extends Controller
     private function classifyQcStatus(object $row, Collection $calledIds, array $ctx): array
     {
         $status = strtolower(trim((string) ($row->qc_status ?? '')));
-        if (in_array($status, ['complete', 'selesai', 'done', 'sudah_qc'], true)) {
+        if (in_array($status, ['complete', 'selesai', 'done', 'sudah_qc', 'sudah qc'], true)) {
             return ['stage' => 'complete', 'label' => 'QC Selesai', 'badge' => 'badge-success'];
         }
 
         $callStatus        = $ctx['hasFinalCallCol'] ? strtolower(trim((string) ($row->final_call_status ?? ''))) : '';
-        $attemptedByStatus = $ctx['hasFinalCallCol'] && in_array($callStatus, [
-            'terhubung', 'connected', 'gagal_dihubungi', 'not_connected', 'not connected',
-        ], true);
+        $attemptedByStatus = $ctx['hasFinalCallCol'] && $callStatus !== '' && $callStatus !== 'belum_dihubungi';
 
         $attemptedByCalls = false;
         if ($ctx['callLookupMode'] === 'customer_id') {
@@ -654,6 +688,17 @@ class RegionReportController extends Controller
         $row->billing_stage = $billing['stage'];
         $row->billing_label = $billing['label'];
         $row->billing_badge = $billing['badge'];
+
+        $qcByRole = strtolower(trim((string) ($row->qc_by_role ?? '')));
+        $row->qc_role_label = match ($qcByRole) {
+            'region'       => 'Region',
+            'admin_branch' => 'Branch',
+            'agency'       => 'Agency',
+            default        => null,
+        };
+        $row->has_qc_activity = ! empty($row->qc_by)
+            || $qc['stage'] === 'complete'
+            || $qc['stage'] === 'in_progress';
 
         return $row;
     }

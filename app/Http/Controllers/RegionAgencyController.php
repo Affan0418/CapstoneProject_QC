@@ -12,6 +12,7 @@ class RegionAgencyController extends Controller
     public function index(Request $request)
     {
         $branchId = $request->filled('branch_id') ? (int) $request->input('branch_id') : null;
+        $search   = trim((string) $request->input('q', $request->input('search', '')));
         $status   = strtolower(trim((string) $request->input('status', '')));
         if (! in_array($status, ['active', 'inactive'], true)) {
             $status = '';
@@ -64,7 +65,7 @@ class RegionAgencyController extends Controller
                 ->values()
                 ->map(fn (string $ym) => [
                     'value' => $ym,
-                    'label' => Carbon::createFromFormat('Y-m', $ym)
+                    'label' => Carbon::createFromFormat('!Y-m', $ym)
                         ->startOfMonth()
                         ->locale('id')
                         ->translatedFormat('F Y'),
@@ -83,7 +84,10 @@ class RegionAgencyController extends Controller
             $matchedPeriod       = $periods->firstWhere('value', $selectedPeriod);
             $selectedPeriodLabel = $matchedPeriod['label'] ?? $selectedPeriod;
         }
-        $hasActiveFilter = ($branchId !== null) || ($status !== '') || ($selectedPeriod !== 'all');
+        $hasActiveFilter = ($branchId !== null)
+            || ($status !== '')
+            || ($selectedPeriod !== 'all')
+            || ($search !== '');
 
         // 3. Master Agencies (ambil kolom secara defensif)
         $allAgencies     = collect();
@@ -161,7 +165,7 @@ class RegionAgencyController extends Controller
             }
 
             if ($selectedPeriod !== 'all' && $hasCustTanggalPs) {
-                $periodStart = Carbon::createFromFormat('Y-m', $selectedPeriod)->startOfMonth();
+                $periodStart = Carbon::createFromFormat('!Y-m', $selectedPeriod)->startOfMonth();
                 $periodNext  = $periodStart->copy()->addMonth();
 
                 $customerQuery->where('customers.tanggal_ps', '>=', $periodStart->toDateString())
@@ -283,7 +287,7 @@ class RegionAgencyController extends Controller
                     'perlu_diedukasi'   => $edukasi,
                 ];
             })
-            ->filter(function ($item) use ($status, $branchId) {
+            ->filter(function ($item) use ($status, $branchId, $search) {
                 if ($status === 'active' && ! $item->is_active) {
                     return false;
                 }
@@ -292,6 +296,19 @@ class RegionAgencyController extends Controller
                 }
                 if ($branchId !== null && ! in_array($branchId, $item->linked_branch_ids, true)) {
                     return false;
+                }
+                if ($search !== '') {
+                    $q = strtolower($search);
+                    $haystack = strtolower(implode(' ', array_filter([
+                        $item->name ?? '',
+                        $item->code ?? '',
+                        $item->pic_name ?? '',
+                        $item->phone ?? '',
+                        $item->branch_name ?? '',
+                    ])));
+                    if (! str_contains($haystack, $q)) {
+                        return false;
+                    }
                 }
                 return true;
             })
@@ -303,7 +320,7 @@ class RegionAgencyController extends Controller
             })
             ->values();
 
-        // 7. Hitung 4 Kartu Ringkasan KPI (rata-rata tertimbang)
+        // 7. Hitung 4 Kartu Ringkasan KPI (rata-rata tertimbang & performa tertinggi dari seluruh data terfilter)
         $totalAgencies    = $agencies->count();
         $activeAgencies   = $agencies->where('is_active', true)->count();
         $inactiveAgencies = max(0, $totalAgencies - $activeAgencies);
@@ -312,12 +329,23 @@ class RegionAgencyController extends Controller
         $perluDiedukasi   = (int) $agencies->sum('perlu_edukasi');
         $avgQcCompletion  = $totalCustomers > 0 ? round(($totalQcDone / $totalCustomers) * 100, 1) : 0;
 
+        $bestAgencyRow = $agencies
+            ->filter(fn ($ag) => $ag->total > 0 && $ag->sudah_qc > 0)
+            ->sort(fn ($a, $b) => ($b->qc_selesai_pct <=> $a->qc_selesai_pct)
+                ?: ($b->sudah_qc <=> $a->sudah_qc)
+                ?: ($b->total <=> $a->total))
+            ->first();
+
+        $bestAgencyPct  = $bestAgencyRow ? (int) round(($bestAgencyRow->sudah_qc / $bestAgencyRow->total) * 100) : 0;
+        $bestAgencyName = $bestAgencyRow ? $bestAgencyRow->name : 'Belum ada QC selesai';
+
         return view('region.agencies.index', compact(
             'branches',
             'periods',
             'branchId',
             'status',
             'selectedPeriod',
+            'search',
             'selectedBranchName',
             'selectedStatusLabel',
             'selectedPeriodLabel',
@@ -329,7 +357,9 @@ class RegionAgencyController extends Controller
             'totalCustomers',
             'totalQcDone',
             'perluDiedukasi',
-            'avgQcCompletion'
+            'avgQcCompletion',
+            'bestAgencyName',
+            'bestAgencyPct'
         ));
     }
 }

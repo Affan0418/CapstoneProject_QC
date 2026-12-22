@@ -4,6 +4,20 @@
 @section('breadcrumb', 'Data Pelanggan')
 
 @section('content')
+    <style>
+        .cust-action-group {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            flex-wrap: nowrap;
+        }
+
+        .cust-action-group .btn-sm {
+            white-space: nowrap;
+        }
+    </style>
+
     <div class="branch-page branch-customers-page">
         <section class="hero-banner branch-create-hero">
             <div class="hero-content">
@@ -12,8 +26,8 @@
                     Database Pelanggan PS • {{ $branchName }}
                 </span>
                 <h1>Data Pelanggan Cabang</h1>
-                <p>Pantau seluruh data pelanggan PS cabang Anda, salin ID layanan dengan cepat, dan tinjau progres Quality
-                    Control.</p>
+                <p>Pantau seluruh data pelanggan PS cabang Anda, salin ID layanan dengan cepat, dan lakukan atau tinjau
+                    Quality Control.</p>
             </div>
             <div class="hero-actions-right">
                 <a href="{{ route('branch.customers.create') }}" class="btn btn-primary">
@@ -80,7 +94,7 @@
                             <path d="m20 20-3.5-3.5" />
                         </svg>
                         <input type="search" name="q" id="cust-search-input" value="{{ $search }}"
-                            placeholder="Cari nama, SID, OID, HP, Sales..." autocomplete="off">
+                            placeholder="Cari nama, SID, OID, HP, Sales... (Enter)" autocomplete="off">
                         <kbd class="cust-kbd-hint" title="Tekan / untuk mencari">/</kbd>
                     </label>
 
@@ -199,14 +213,14 @@
                 <table class="data-table cust-fixed-table">
                     <caption class="sr-only">Daftar pelanggan cabang {{ $branchName }}</caption>
                     <colgroup>
-                        <col style="width: 5%;">
-                        <col style="width: 22%;">
-                        <col style="width: 15%;">
-                        <col style="width: 16%;">
-                        <col style="width: 12%;">
-                        <col style="width: 10%;">
+                        <col style="width: 4%;">
+                        <col style="width: 21%;">
+                        <col style="width: 14%;">
+                        <col style="width: 14%;">
                         <col style="width: 11%;">
                         <col style="width: 9%;">
+                        <col style="width: 12%;">
+                        <col style="width: 15%;">
                     </colgroup>
                     <thead>
                         <tr>
@@ -223,10 +237,12 @@
                     <tbody>
                         @forelse ($customers as $customer)
                             @php
-                                $qcStatusRaw = strtolower(trim((string) ($customer->qcRecord?->qc_status ?? '')));
-                                $callStatusRaw = strtolower(trim((string) ($customer->qcRecord?->final_call_status ?? '')));
+                                $qc = $customer->qcRecord;
+                                $qcStatusRaw = strtolower(trim((string) ($qc?->qc_status ?? '')));
+                                $callStatusRaw = strtolower(trim((string) ($qc?->final_call_status ?? '')));
+                                $isDone = in_array($qcStatusRaw, ['complete', 'selesai', 'done', 'sudah_qc', 'sudah qc'], true);
 
-                                if (in_array($qcStatusRaw, ['complete', 'sudah qc', 'sudah_qc'], true)) {
+                                if ($isDone) {
                                     $statusLabel = 'QC Complete';
                                     $statusClass = 'badge-success';
                                 } elseif ($callStatusRaw !== '' && $callStatusRaw !== 'belum_dihubungi') {
@@ -245,7 +261,35 @@
                                     default => ucwords(str_replace('_', ' ', $callStatusRaw)),
                                 };
 
+                                $ownerRole = strtolower(trim((string) ($qc?->qcByUser?->role ?? '')));
+                                $ownerName = $qc?->qcByUser?->name ?? ($qc?->qc_by ? ($qc?->pic_qc ?? null) : null);
+                                $ownerRoleLabel = match ($ownerRole) {
+                                    'region' => 'Region',
+                                    'admin_branch' => 'Branch',
+                                    'agency' => 'Agency',
+                                    default => null,
+                                };
+
+                                $isLockedByRegion = $ownerRole === 'region';
+                                $hasQcActivity = ! empty($qc?->qc_by)
+                                    || $isDone
+                                    || ($callStatusRaw !== '' && $callStatusRaw !== 'belum_dihubungi');
+
+                                if ($isLockedByRegion) {
+                                    $qcBtnLabel = 'Lihat QC';
+                                    $qcBtnClass = 'btn-outline';
+                                } elseif ($hasQcActivity) {
+                                    $qcBtnLabel = 'Edit QC';
+                                    $qcBtnClass = 'btn-outline';
+                                } else {
+                                    $qcBtnLabel = 'Input QC';
+                                    $qcBtnClass = 'btn-primary';
+                                }
+
                                 $detailUrl = route('branch.customers.show', $customer);
+                                $qcUrl = \Illuminate\Support\Facades\Route::has('branch.customers.qc.edit')
+                                    ? route('branch.customers.qc.edit', ['customer' => $customer->id, 'return_to' => request()->fullUrl()])
+                                    : null;
                             @endphp
                             <tr class="cust-data-row">
                                 <td class="cust-col-num cust-td-center">{{ ($customers->firstItem() ?? 1) + $loop->index }}</td>
@@ -301,18 +345,28 @@
 
                                 <td>
                                     <span class="badge {{ $statusClass }}">{{ $statusLabel }}</span>
-                                    <span class="cell-sub">{{ $callLabel }}</span>
+                                    <span class="cell-sub">
+                                        @if ($ownerName)
+                                            {{ $ownerName }}{{ $ownerRoleLabel ? ' • ' . $ownerRoleLabel : '' }}
+                                        @else
+                                            {{ $callLabel }}
+                                        @endif
+                                    </span>
                                 </td>
 
                                 <td class="cust-td-center cust-action-cell">
-                                    <a href="{{ $detailUrl }}" class="btn btn-sm btn-outline cust-detail-btn"
-                                        aria-label="Lihat detail {{ $customer->nama_pelanggan }}">
-                                        <span>Detail</span>
-                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                                            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                            <path d="m9 18 6-6-6-6" />
-                                        </svg>
-                                    </a>
+                                    <div class="cust-action-group">
+                                        @if ($qcUrl)
+                                            <a href="{{ $qcUrl }}" class="btn btn-sm {{ $qcBtnClass }}"
+                                                aria-label="{{ $qcBtnLabel }} {{ $customer->nama_pelanggan }}">
+                                                {{ $qcBtnLabel }}
+                                            </a>
+                                        @endif
+                                        <a href="{{ $detailUrl }}" class="btn btn-sm btn-outline cust-detail-btn"
+                                            aria-label="Lihat detail {{ $customer->nama_pelanggan }}">
+                                            <span>Detail</span>
+                                        </a>
+                                    </div>
                                 </td>
                             </tr>
                         @empty
@@ -431,12 +485,16 @@
             });
 
             if (searchInput && filterForm) {
-                let debounceTimer = null;
-                searchInput.addEventListener('input', () => {
-                    clearTimeout(debounceTimer);
-                    debounceTimer = setTimeout(() => {
+                searchInput.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
                         filterForm.submit();
-                    }, 520);
+                    }
+                });
+                searchInput.addEventListener('search', () => {
+                    if (!searchInput.value.trim()) {
+                        filterForm.submit();
+                    }
                 });
             }
 

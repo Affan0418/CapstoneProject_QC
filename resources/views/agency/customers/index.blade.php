@@ -14,8 +14,9 @@
             ?? ($branch->name ?? session('branch_name') ?? 'Palembang');
 
         $activeFilter = strtolower((string) request('status', request('tab', request('filter', 'all'))));
-        if ($activeFilter === '')
+        if ($activeFilter === '') {
             $activeFilter = 'all';
+        }
 
         $searchQuery = (string) request('search', request('q', ''));
         $selectedMonth = (string) request('month', request('periode', $selectedPeriod ?? 'all'));
@@ -23,13 +24,18 @@
         $monthOptions = collect($periods ?? $months ?? []);
         if ($monthOptions->isEmpty()) {
             $monthOptions = collect(range(0, 5))->map(function ($i) {
-                $dt = \Carbon\Carbon::create(2026, 12, 1)->subMonths($i);
+                $dt = \Carbon\Carbon::now()->startOfMonth()->subMonths($i);
                 return [
                     'value' => $dt->format('Y-m'),
                     'label' => $dt->locale('id')->translatedFormat('F Y'),
                 ];
             });
         }
+
+        $isCompleteQc = function ($raw): bool {
+            $st = strtolower(trim((string) $raw));
+            return in_array($st, ['complete', 'selesai', 'done', 'sudah_qc', 'sudah qc'], true);
+        };
 
         $rawCustomers = $customers ?? $records ?? $data ?? [];
         $isPaginated = is_object($rawCustomers) && method_exists($rawCustomers, 'items');
@@ -38,14 +44,14 @@
         // Hitung ringkasan jumlah untuk KPI & Tab Pill
         $totalCount = (int) ($totalPelanggan ?? $totalCustomers ?? data_get($counts ?? $stats ?? null, 'total', $isPaginated ? $rawCustomers->total() : $customerRows->count()));
 
-        $belumCount = (int) ($belumQc ?? data_get($counts ?? $stats ?? null, 'belum_qc', $customerRows->filter(function ($c) {
-            $st = strtolower((string) (data_get($c, 'qc_status') ?? data_get($c, 'status_qc') ?? 'belum_qc'));
-            return !str_contains($st, 'complete') && !str_contains($st, 'selesai') && $st !== 'sudah_qc';
+        $belumCount = (int) ($belumQc ?? data_get($counts ?? $stats ?? null, 'belum_qc', $customerRows->filter(function ($c) use ($isCompleteQc) {
+            $st = data_get($c, 'qc_status') ?? data_get($c, 'status_qc') ?? '';
+            return ! $isCompleteQc($st);
         })->count()));
 
-        $sudahCount = (int) ($sudahQc ?? $qcSelesai ?? data_get($counts ?? $stats ?? null, 'sudah_qc', $customerRows->filter(function ($c) {
-            $st = strtolower((string) (data_get($c, 'qc_status') ?? data_get($c, 'status_qc') ?? ''));
-            return str_contains($st, 'complete') || str_contains($st, 'selesai') || $st === 'sudah_qc';
+        $sudahCount = (int) ($sudahQc ?? $qcSelesai ?? data_get($counts ?? $stats ?? null, 'sudah_qc', $customerRows->filter(function ($c) use ($isCompleteQc) {
+            $st = data_get($c, 'qc_status') ?? data_get($c, 'status_qc') ?? '';
+            return $isCompleteQc($st);
         })->count()));
 
         $edukasiCount = (int) ($perluDiedukasi ?? $perluEdukasi ?? data_get($counts ?? $stats ?? null, 'perlu_edukasi', $customerRows->filter(function ($c) {
@@ -57,17 +63,29 @@
         $pctSudah = $totalCount > 0 ? (int) round(($sudahCount / $totalCount) * 100) : 0;
         $pctEdukasi = $totalCount > 0 ? (int) round(($edukasiCount / $totalCount) * 100) : 0;
 
-        // Resolusi rute form Input / Edit QC milik Agency
+        // Resolusi rute form Input / Edit / Lihat QC milik Agency
         $qcRouteName = collect([
+            'agency.customers.qc.edit',
             'agency.customers.qc',
             'agency.customers.qc.form',
-            'agency.customers.qc.edit',
             'agency.customers.edit',
             'agency.customers.show',
             'agency.qc.edit',
             'agency.qc.create',
         ])->first(fn($r) => Route::has($r));
     @endphp
+
+    <style>
+        .ag-alert-success {
+            padding: 12px 16px;
+            margin-bottom: 16px;
+            border-radius: 12px;
+            background: #f0fdf4;
+            border: 1px solid #86efac;
+            color: #166534;
+            font-size: 13.5px;
+        }
+    </style>
 
     {{-- 1. HERO BANNER (IDENTIK DASHBOARD AGENCY) --}}
     <section class="hero-banner dash-hero-refined">
@@ -119,6 +137,12 @@
             </div>
         </div>
     </section>
+
+    @if(session('success'))
+        <div class="ag-alert-success" role="status">
+            <strong>Berhasil.</strong> {{ session('success') }}
+        </div>
+    @endif
 
     {{-- 2. 4 KARTU KPI RINGKASAN ANTREAN QC --}}
     <section class="kpi-grid">
@@ -236,8 +260,8 @@
                 <span class="title-accent"></span>
                 <div>
                     <h2>Daftar Pelanggan &amp; Verifikasi QC</h2>
-                    <p>Klik <strong>Input QC</strong> untuk mencatat panggilan baru atau <strong>Edit QC</strong> untuk
-                        memperbarui hasil verifikasi</p>
+                    <p>Klik <strong>Input QC</strong> untuk mencatat panggilan baru, <strong>Edit QC</strong> untuk
+                        memperbarui hasil, atau <strong>Lihat QC</strong> jika sudah diverifikasi Branch/Region.</p>
                 </div>
             </div>
 
@@ -254,7 +278,7 @@
                         <line x1="21" y1="21" x2="16.65" y2="16.65" />
                     </svg>
                     <input type="text" id="agCustomerSearch" name="search" value="{{ $searchQuery }}"
-                        placeholder="Cari nama pelanggan, no HP, paket, SID...">
+                        placeholder="Cari nama, no HP, paket, SID... (Enter)">
                 </form>
             </div>
         </div>
@@ -275,7 +299,7 @@
                 </a>
 
                 <a href="{{ request()->fullUrlWithQuery(['status' => 'sudah_qc', 'page' => null]) }}" data-tab="sudah_qc"
-                    class="ag-tab-btn {{ in_array($activeFilter, ['sudah_qc', 'complete', 'selesai'], true) ? 'is-active' : '' }}">
+                    class="ag-tab-btn {{ in_array($activeFilter, ['sudah_qc', 'complete', 'selesai', 'done'], true) ? 'is-active' : '' }}">
                     <span>Sudah QC</span>
                     <span class="ag-tab-count">{{ number_format($sudahCount) }}</span>
                 </a>
@@ -317,10 +341,10 @@
                             $cSales = data_get($cust, 'nama_sf') ?? data_get($cust, 'sales_name') ?? data_get($cust, 'kode_sf') ?: '—';
                             $cDate = data_get($cust, 'tanggal_ps') ?? data_get($cust, 'ps_date');
 
-                            $rawQc = strtolower((string) (data_get($cust, 'qc_status') ?? data_get($cust, 'status_qc') ?? ''));
-                            $rawCall = strtolower((string) (data_get($cust, 'final_call_status') ?? 'belum_dihubungi'));
-                            $isDone = str_contains($rawQc, 'complete') || str_contains($rawQc, 'selesai') || $rawQc === 'sudah_qc';
-                            $isProg = !$isDone && $rawCall !== '' && $rawCall !== 'belum_dihubungi';
+                            $rawQc = data_get($cust, 'qc_status') ?? data_get($cust, 'status_qc') ?? '';
+                            $rawCall = strtolower(trim((string) (data_get($cust, 'final_call_status') ?? 'belum_dihubungi')));
+                            $isDone = $isCompleteQc($rawQc);
+                            $isProg = ! $isDone && $rawCall !== '' && $rawCall !== 'belum_dihubungi';
 
                             if ($isDone) {
                                 $qcLabel = 'Sudah QC';
@@ -338,7 +362,7 @@
 
                             $rawBill = strtolower((string) (data_get($cust, 'billing_status') ?? data_get($cust, 'pemahaman_billing') ?? ''));
                             $isEdukasi = str_contains($rawBill, 'edukasi') || str_contains($rawBill, 'tidak_paham');
-                            $isPaham = str_contains($rawBill, 'paham') && !str_contains($rawBill, 'belum') && !$isEdukasi;
+                            $isPaham = str_contains($rawBill, 'paham') && ! str_contains($rawBill, 'belum') && ! $isEdukasi;
 
                             if ($isPaham) {
                                 $billLabel = 'Paham';
@@ -354,7 +378,33 @@
                                 $billKey = 'belum';
                             }
 
-                            $actionUrl = ($cId && $qcRouteName) ? route($qcRouteName, $cId) : '#';
+                            $qcById = data_get($cust, 'qc_by');
+                            $ownerRole = strtolower(trim((string) data_get($cust, 'qc_by_role', '')));
+                            $ownerName = data_get($cust, 'qc_by_name') ?? ($qcById ? data_get($cust, 'pic_qc') : null);
+                            $ownerRoleLabel = match ($ownerRole) {
+                                'region' => 'Region',
+                                'admin_branch' => 'Branch',
+                                'agency' => 'Agency',
+                                default => null,
+                            };
+
+                            $isLockedByHigherRole = ! empty($qcById) && in_array($ownerRole, ['region', 'admin_branch'], true);
+                            $hasQcActivity = ! empty($qcById) || $isDone || $isProg;
+
+                            if ($isLockedByHigherRole) {
+                                $qcBtnLabel = 'Lihat QC';
+                                $qcBtnClass = 'btn-outline';
+                            } elseif ($hasQcActivity) {
+                                $qcBtnLabel = 'Edit QC';
+                                $qcBtnClass = 'btn-outline';
+                            } else {
+                                $qcBtnLabel = 'Input QC';
+                                $qcBtnClass = 'btn-primary';
+                            }
+
+                            $actionUrl = ($cId && $qcRouteName)
+                                ? route($qcRouteName, ['customer' => $cId, 'return_to' => request()->fullUrl()])
+                                : '#';
                         @endphp
                         <tr data-qc="{{ $qcKey }}" data-billing="{{ $billKey }}">
                             <td>
@@ -381,14 +431,17 @@
                             </td>
                             <td>{{ $cSales }}</td>
                             <td>{{ $cDate ? \Carbon\Carbon::parse($cDate)->format('d M Y') : '-' }}</td>
-                            <td><span class="badge {{ $qcBadge }}">{{ $qcLabel }}</span></td>
-                            <td><span class="badge {{ $billBadge }}">{{ $billLabel }}</span></td>
-                            <td class="text-right">
-                                @if($isDone || $isProg)
-                                    <a href="{{ $actionUrl }}" class="btn btn-sm btn-outline">Edit QC</a>
-                                @else
-                                    <a href="{{ $actionUrl }}" class="btn btn-sm btn-primary">Input QC</a>
+                            <td>
+                                <div><span class="badge {{ $qcBadge }}">{{ $qcLabel }}</span></div>
+                                @if($ownerName)
+                                    <small style="display:block; margin-top:3px; font-size:11.5px; color:#64748b;">
+                                        {{ $ownerName }}{{ $ownerRoleLabel ? ' • ' . $ownerRoleLabel : '' }}
+                                    </small>
                                 @endif
+                            </td>
+                            <td><span class="badge {{ $billBadge }}">{{ $billLabel }}</span></td>
+                            <td class="text-right" style="white-space: nowrap;">
+                                <a href="{{ $actionUrl }}" class="btn btn-sm {{ $qcBtnClass }}">{{ $qcBtnLabel }}</a>
                             </td>
                         </tr>
                     @empty
@@ -402,25 +455,34 @@
                             </td>
                         </tr>
                     @endforelse
+                </tbody>
+            </table>
+        </div>
 
+        @if($isPaginated && $rawCustomers->hasPages())
+            <div class="rg-pagination-wrap">
+                {{ $rawCustomers->withQueryString()->links() }}
+            </div>
+        @endif
+    </section>
 
-                    @push('scripts')
-                        <script>
-                            document.addEventListener('DOMContentLoaded', function () {
-                                // Salin nomor HP saat diklik
-                                document.querySelectorAll('.ag-copy-btn').forEach(function (btn) {
-                                    btn.addEventListener('click', function () {
-                                        const val = this.dataset.copy || '';
-                                        navigator.clipboard?.writeText(val);
-                                        this.textContent = 'Tersalin';
-                                        this.classList.add('is-copied');
-                                        setTimeout(() => {
-                                            this.textContent = val;
-                                            this.classList.remove('is-copied');
-                                        }, 1200);
-                                    });
-                                });
-                            });
-                        </script>
-                    @endpush
+    @push('scripts')
+        <script>
+            document.addEventListener('DOMContentLoaded', function () {
+                // Salin nomor HP saat diklik
+                document.querySelectorAll('.ag-copy-btn').forEach(function (btn) {
+                    btn.addEventListener('click', function () {
+                        const val = this.dataset.copy || '';
+                        navigator.clipboard?.writeText(val);
+                        this.textContent = 'Tersalin';
+                        this.classList.add('is-copied');
+                        setTimeout(() => {
+                            this.textContent = val;
+                            this.classList.remove('is-copied');
+                        }, 1200);
+                    });
+                });
+            });
+        </script>
+    @endpush
 @endsection

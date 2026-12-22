@@ -800,7 +800,30 @@
                 select.classList.add('qc-dd-native-hidden');
                 lockFilterLabel(wrap, select);
 
+                select._qcSyncDisabled = function() {
+                    const isDisabled = Boolean(select.disabled);
+                    trigger.disabled = isDisabled;
+                    trigger.setAttribute('aria-disabled', isDisabled ? 'true' : 'false');
+                    trigger.classList.toggle('is-disabled', isDisabled);
+                    wrap.classList.toggle('is-disabled', isDisabled);
+                    if (isDisabled) {
+                        trigger.style.opacity = '0.6';
+                        trigger.style.cursor = 'not-allowed';
+                        if (activeTrigger === trigger) closeActivePopover();
+                    } else {
+                        trigger.style.opacity = '';
+                        trigger.style.cursor = '';
+                    }
+                };
+                select._qcSyncDisabled();
+
+                const ddObserver = new MutationObserver(function() {
+                    select._qcSyncDisabled();
+                });
+                ddObserver.observe(select, { attributes: true, attributeFilter: ['disabled'] });
+
                 trigger.addEventListener('click', function(e) {
+                    if (select.disabled || trigger.disabled) return;
                     e.stopPropagation();
                     const alreadyOpen = activeTrigger === trigger;
                     closeActivePopover();
@@ -1160,12 +1183,35 @@
                 input.classList.add('qc-dt-native-hidden');
                 lockFilterLabel(wrap, input);
 
+                input._qcSyncDisabled = function() {
+                    const isLocked = Boolean(input.disabled || input.readOnly);
+                    trigger.disabled = isLocked;
+                    trigger.setAttribute('aria-disabled', isLocked ? 'true' : 'false');
+                    trigger.classList.toggle('is-disabled', isLocked);
+                    wrap.classList.toggle('is-disabled', isLocked);
+                    if (isLocked) {
+                        trigger.style.opacity = '0.6';
+                        trigger.style.cursor = 'not-allowed';
+                        if (activeTrigger === trigger) closeActivePopover();
+                    } else {
+                        trigger.style.opacity = '';
+                        trigger.style.cursor = '';
+                    }
+                };
+                input._qcSyncDisabled();
+
+                const dtObserver = new MutationObserver(function() {
+                    input._qcSyncDisabled();
+                });
+                dtObserver.observe(input, { attributes: true, attributeFilter: ['disabled', 'readonly'] });
+
                 input.addEventListener('change', updateDisplay);
                 input.addEventListener('invalid', function() {
                     trigger.focus();
                 });
 
                 trigger.addEventListener('click', function(e) {
+                    if (input.disabled || input.readOnly || trigger.disabled) return;
                     e.stopPropagation();
                     const alreadyOpen = activeTrigger === trigger;
                     closeActivePopover();

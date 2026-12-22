@@ -409,7 +409,7 @@ $monitoringAgencyUrl = \Illuminate\Support\Facades\Route::has('region.agencies.i
                     Performa Agency
                     <span class="rg-count-chip" id="rgAgencyCountChip">{{ count($agencyPayload) }} agency</span>
                 </h2>
-                <p>Termasuk agency aktif dengan 0 PS. Gunakan cari, urutkan, atau buka Monitoring Agency untuk rincian penuh.</p>
+                <p>Termasuk agency aktif dengan 0 PS. Gunakan cari (Enter), urutkan, atau buka Monitoring Agency untuk rincian penuh.</p>
             </div>
         </div>
 
@@ -419,7 +419,7 @@ $monitoringAgencyUrl = \Illuminate\Support\Facades\Route::has('region.agencies.i
                     <circle cx="11" cy="11" r="8" />
                     <line x1="21" y1="21" x2="16.65" y2="16.65" />
                 </svg>
-                <input type="search" id="rgAgencySearch" placeholder="Cari Agency atau Branch..." autocomplete="off">
+                <input type="search" id="rgAgencySearch" placeholder="Cari Agency atau Branch... (Enter)" autocomplete="off">
             </div>
 
             <select id="rgAgencySort" class="rg-sort-select" aria-label="Urutkan Performa Agency">
@@ -474,7 +474,7 @@ $monitoringAgencyUrl = \Illuminate\Support\Facades\Route::has('region.agencies.i
                     Performa Sales
                     <span class="rg-count-chip" id="rgSalesCountChip">{{ count($salesPayload) }} SF</span>
                 </h2>
-                <p>Pencarian instan seluruh Sales Force (SF) &amp; pemeringkatan kualitas penjualan.</p>
+                <p>Pencarian seluruh Sales Force (SF) dengan tekan Enter &amp; pemeringkatan kualitas penjualan.</p>
             </div>
         </div>
 
@@ -484,7 +484,7 @@ $monitoringAgencyUrl = \Illuminate\Support\Facades\Route::has('region.agencies.i
                     <circle cx="11" cy="11" r="8" />
                     <line x1="21" y1="21" x2="16.65" y2="16.65" />
                 </svg>
-                <input type="search" id="rgSalesSearch" value="{{ $initSalesSearch }}" placeholder="Ketik Kode SF / Nama SF / Branch..." autocomplete="off">
+                <input type="search" id="rgSalesSearch" value="{{ $initSalesSearch }}" placeholder="Ketik Kode SF / Nama SF / Branch... (Enter)" autocomplete="off">
             </div>
 
             <select id="rgSalesSort" class="rg-sort-select" aria-label="Urutkan Performa Sales">
@@ -624,7 +624,19 @@ $monitoringAgencyUrl = \Illuminate\Support\Facades\Route::has('region.agencies.i
                 }
             };
 
-            searchEl?.addEventListener('input', () => { page = 1; render(); });
+            searchEl?.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    page = 1;
+                    render();
+                }
+            });
+            searchEl?.addEventListener('search', () => {
+                if (!searchEl.value.trim()) {
+                    page = 1;
+                    render();
+                }
+            });
             sortEl?.addEventListener('change', () => { page = 1; render(); });
             prevBtn?.addEventListener('click', () => { if (page > 1) { page--; render(); } });
             nextBtn?.addEventListener('click', () => { page++; render(); });

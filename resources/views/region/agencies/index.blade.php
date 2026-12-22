@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Route;
 $selectedBranch = (string) ($branchId ?? request('branch_id', ''));
 $selectedStatus = (string) ($status ?? request('status', ''));
 $selectedMonth  = (string) ($selectedPeriod ?? request('month', 'all'));
+$searchQuery    = (string) ($search ?? request('q', request('search', '')));
 
 $scopeBranchLabel = $selectedBranchName ?? 'Semua Branch (Sumbagsel)';
 $scopeStatusLabel = $selectedStatusLabel ?? 'Semua Status';
@@ -17,7 +18,12 @@ $scopePeriodLabel = $selectedPeriodLabel ?? 'Semua Periode';
 $heroScopeBadge   = $selectedBranchName
     ? 'Monitoring Agency (SPV) • ' . $selectedBranchName
     : 'Monitoring Agency (SPV) • Semua Wilayah (Sumbagsel)';
-$isFilterActive   = (bool) ($hasActiveFilter ?? ($selectedBranch !== '' || $selectedStatus !== '' || $selectedMonth !== 'all'));
+$isFilterActive   = (bool) ($hasActiveFilter ?? (
+    $selectedBranch !== ''
+    || $selectedStatus !== ''
+    || $selectedMonth !== 'all'
+    || $searchQuery !== ''
+));
 
 $branchList   = collect($branches ?? []);
 $monthOptions = collect($periods ?? $months ?? []);
@@ -48,19 +54,22 @@ $avgQcPct = isset($avgQcCompletion)
 $pctEdukasi = $sumCustomers > 0 ? (int) round(($sumEdukasi / $sumCustomers) * 100) : 0;
 $pctAktif   = $totalAgencyCount > 0 ? (int) round(($activeAgencyCount / $totalAgencyCount) * 100) : 0;
 
-// Cari agency dengan persentase penyelesaian tertinggi (hanya dinobatkan jika minimal 1 QC selesai)
+// Prioritaskan Performa Tertinggi dari controller (aman untuk pagination)
 $bestAgencyRow = $agencyRows->sortByDesc(function ($ag) {
     $t = (int) (data_get($ag, 'total') ?? data_get($ag, 'total_pelanggan') ?? data_get($ag, 'customers_count', 0));
     $d = (int) (data_get($ag, 'sudah_qc') ?? data_get($ag, 'qc_selesai') ?? data_get($ag, 'completed_count', 0));
     return $t > 0 ? ($d / $t) : -1;
 })->first();
 
-$bestAgencyTotal = (int) (data_get($bestAgencyRow, 'total') ?? data_get($bestAgencyRow, 'total_pelanggan') ?? data_get($bestAgencyRow, 'customers_count', 0));
-$bestAgencyDone  = (int) (data_get($bestAgencyRow, 'sudah_qc') ?? data_get($bestAgencyRow, 'qc_selesai') ?? data_get($bestAgencyRow, 'completed_count', 0));
-$bestAgencyPct   = $bestAgencyTotal > 0 ? (int) round(($bestAgencyDone / $bestAgencyTotal) * 100) : 0;
-$bestAgencyName  = $bestAgencyDone > 0
+$bestAgencyTotal  = (int) (data_get($bestAgencyRow, 'total') ?? data_get($bestAgencyRow, 'total_pelanggan') ?? data_get($bestAgencyRow, 'customers_count', 0));
+$bestAgencyDone   = (int) (data_get($bestAgencyRow, 'sudah_qc') ?? data_get($bestAgencyRow, 'qc_selesai') ?? data_get($bestAgencyRow, 'completed_count', 0));
+$fallbackBestPct  = $bestAgencyTotal > 0 ? (int) round(($bestAgencyDone / $bestAgencyTotal) * 100) : 0;
+$fallbackBestName = $bestAgencyDone > 0
     ? (data_get($bestAgencyRow, 'name') ?? data_get($bestAgencyRow, 'agency_name') ?? data_get($bestAgencyRow, 'nama_agency', '-'))
     : 'Belum ada QC selesai';
+
+$bestAgencyPct  = isset($bestAgencyPct) ? (int) $bestAgencyPct : $fallbackBestPct;
+$bestAgencyName = isset($bestAgencyName) ? (string) $bestAgencyName : $fallbackBestName;
 @endphp
 
 {{-- 1. HERO BANNER (DINAMIS MENGIKUTI FILTER AKTIF) --}}
@@ -94,6 +103,10 @@ $bestAgencyName  = $bestAgencyDone > 0
 {{-- 2. FILTER BAR 3 KOLOM --}}
 <section class="card rg-filter-card">
     <form method="GET" action="{{ route('region.agencies.index') }}" class="rg-filter-grid">
+        @if($searchQuery !== '')
+            <input type="hidden" name="q" value="{{ $searchQuery }}">
+        @endif
+
         <div class="rg-filter-item">
             <label for="maBranchSelect">Area / Branch</label>
             <select id="maBranchSelect" name="branch_id" class="rg-select" onchange="this.form.submit()">
@@ -261,13 +274,23 @@ $bestAgencyName  = $bestAgencyDone > 0
         </div>
 
         <div class="table-header-tools">
-            <div class="table-search-box">
+            <form method="GET" action="{{ route('region.agencies.index') }}" class="table-search-box">
+                @if($selectedBranch !== '')
+                    <input type="hidden" name="branch_id" value="{{ $selectedBranch }}">
+                @endif
+                @if($selectedStatus !== '')
+                    <input type="hidden" name="status" value="{{ $selectedStatus }}">
+                @endif
+                @if($selectedMonth !== '' && $selectedMonth !== 'all')
+                    <input type="hidden" name="month" value="{{ $selectedMonth }}">
+                @endif
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <circle cx="11" cy="11" r="8" />
                     <line x1="21" y1="21" x2="16.65" y2="16.65" />
                 </svg>
-                <input type="text" id="maAgencySearch" placeholder="Cari agency, PIC, atau branch...">
-            </div>
+                <input type="text" id="maAgencySearch" name="q" value="{{ $searchQuery }}"
+                    placeholder="Cari agency, PIC, atau branch... (Enter)">
+            </form>
             <span class="badge badge-neutral">{{ number_format($totalAgencyCount) }} Agency</span>
         </div>
     </div>
@@ -367,7 +390,13 @@ $bestAgencyName  = $bestAgencyDone > 0
                 </tr>
                 @empty
                 <tr>
-                    <td colspan="9" class="empty-cell">Belum ada data Agency (SPV) yang sesuai dengan filter yang dipilih.</td>
+                    <td colspan="9" class="empty-cell">
+                        @if($searchQuery !== '')
+                            Tidak ada data Agency (SPV) yang cocok dengan pencarian "<strong>{{ $searchQuery }}</strong>".
+                        @else
+                            Belum ada data Agency (SPV) yang sesuai dengan filter yang dipilih.
+                        @endif
+                    </td>
                 </tr>
                 @endforelse
             </tbody>
@@ -384,18 +413,6 @@ $bestAgencyName  = $bestAgencyDone > 0
 @push('scripts')
 <script>
     document.addEventListener('DOMContentLoaded', function() {
-        const searchInput = document.getElementById('maAgencySearch');
-        const table = document.getElementById('maAgencyTable');
-        if (searchInput && table) {
-            searchInput.addEventListener('input', function() {
-                const q = this.value.toLowerCase().trim();
-                table.querySelectorAll('tbody tr').forEach(function(row) {
-                    if (row.children.length === 1) return;
-                    row.style.display = row.textContent.toLowerCase().includes(q) ? '' : 'none';
-                });
-            });
-        }
-
         document.querySelectorAll('.ma-copy-btn').forEach(function(btn) {
             btn.addEventListener('click', function() {
                 const val = this.dataset.copy || '';

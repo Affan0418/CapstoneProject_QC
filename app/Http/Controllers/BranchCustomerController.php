@@ -15,32 +15,36 @@ use Illuminate\View\View;
 
 class BranchCustomerController extends Controller
 {
-    private const COMPLETE_STATUSES = ['complete', 'Sudah QC', 'sudah_qc'];
+    private const COMPLETE_SQL = "LOWER(TRIM(COALESCE(qc_status, ''))) IN ('complete', 'selesai', 'done', 'sudah_qc', 'sudah qc')";
 
     public function index(Request $request): View
     {
-        $user = $request->user();
+        $user     = $request->user();
         $branchId = $user->branch_id;
-        abort_if(!$branchId, 403, 'Akun Anda tidak terhubung dengan cabang manapun.');
+        abort_if(! $branchId, 403, 'Akun Anda tidak terhubung dengan cabang manapun.');
 
-        $search = trim((string) $request->query('q', ''));
-        $status = (string) $request->query('status', 'all');
+        $search   = trim((string) $request->query('q', ''));
+        $status   = (string) $request->query('status', 'all');
         $agencyId = trim((string) $request->query('agency_id', ''));
-        $sort = (string) $request->query('sort', 'latest');
+        $sort     = (string) $request->query('sort', 'latest');
 
         $baseQuery = Customer::query()->where('branch_id', $branchId);
 
         $summary = [
-            'total' => (clone $baseQuery)->count(),
+            'total'    => (clone $baseQuery)->count(),
             'complete' => $this->applyStatusFilter(clone $baseQuery, 'complete')->count(),
             'progress' => $this->applyStatusFilter(clone $baseQuery, 'progress')->count(),
-            'pending' => $this->applyStatusFilter(clone $baseQuery, 'pending')->count(),
+            'pending'  => $this->applyStatusFilter(clone $baseQuery, 'pending')->count(),
         ];
 
         $allowedAgencyIds = self::allowedAgencyIdsForBranch((int) $branchId);
 
         $query = Customer::query()
-            ->with(['agency:id,name', 'qcRecord:id,customer_id,qc_status,final_call_status,tanggal_qc'])
+            ->with([
+                'agency:id,name',
+                'qcRecord:id,customer_id,qc_by,pic_qc,qc_status,final_call_status,tanggal_qc',
+                'qcRecord.qcByUser:id,name,role',
+            ])
             ->where('branch_id', $branchId);
 
         if ($search !== '') {
@@ -98,20 +102,20 @@ class BranchCustomerController extends Controller
 
     public function store(StoreCustomerRequest $request): JsonResponse|RedirectResponse
     {
-        $user = $request->user();
+        $user     = $request->user();
         $branchId = (int) $user->branch_id;
-        abort_if(!$branchId, 403, 'Akun Anda tidak terhubung dengan cabang manapun.');
+        abort_if(! $branchId, 403, 'Akun Anda tidak terhubung dengan cabang manapun.');
 
         $validated = $request->validated();
 
-        if (!empty($validated['agency_id'])) {
+        if (! empty($validated['agency_id'])) {
             $allowedAgencyIds = self::allowedAgencyIdsForBranch($branchId);
-            if (!in_array((int) $validated['agency_id'], $allowedAgencyIds, true)) {
+            if (! in_array((int) $validated['agency_id'], $allowedAgencyIds, true)) {
                 $msg = 'Agency yang dipilih tidak terdaftar pada cabang Anda.';
                 if ($request->expectsJson()) {
                     return response()->json([
                         'message' => $msg,
-                        'errors' => ['agency_id' => [$msg]],
+                        'errors'  => ['agency_id' => [$msg]],
                     ], 422);
                 }
 
@@ -123,7 +127,7 @@ class BranchCustomerController extends Controller
 
         $customer = DB::transaction(function () use ($validated, $user, $branchId) {
             $namaSf = null;
-            if (!empty($validated['kode_sf'])) {
+            if (! empty($validated['kode_sf'])) {
                 $sale = Sale::where('kode_sf', $validated['kode_sf'])
                     ->where('branch_id', $branchId)
                     ->first();
@@ -132,19 +136,19 @@ class BranchCustomerController extends Controller
 
             $customer = Customer::create([
                 ...$validated,
-                'branch_id' => $branchId,
-                'nama_sf' => $namaSf,
-                'harga_paket' => $validated['harga_paket'] ?? 0,
+                'branch_id'    => $branchId,
+                'nama_sf'      => $namaSf,
+                'harga_paket'  => $validated['harga_paket'] ?? 0,
                 'biaya_pasang' => $validated['biaya_pasang'] ?? 0,
-                'created_by' => $user->name,
-                'updated_by' => $user->name,
+                'created_by'   => $user->name,
+                'updated_by'   => $user->name,
             ]);
 
             $customer->qcRecord()->create([
                 'final_call_status' => 'belum_dihubungi',
-                'qc_status' => 'in_progress',
-                'created_by' => $user->name,
-                'updated_by' => $user->name,
+                'qc_status'         => 'in_progress',
+                'created_by'        => $user->name,
+                'updated_by'        => $user->name,
             ]);
 
             return $customer->load(['branch', 'agency', 'qcRecord']);
@@ -153,7 +157,7 @@ class BranchCustomerController extends Controller
         if ($request->expectsJson()) {
             return response()->json([
                 'message' => 'Data pelanggan berhasil ditambahkan.',
-                'data' => $customer,
+                'data'    => $customer,
             ], 201);
         }
 
@@ -164,12 +168,12 @@ class BranchCustomerController extends Controller
 
     public function create(Request $request): View
     {
-        $user = $request->user();
+        $user     = $request->user();
         $branchId = $user->branch_id;
-        abort_if(!$branchId, 403, 'Akun Anda tidak terhubung dengan cabang manapun.');
+        abort_if(! $branchId, 403, 'Akun Anda tidak terhubung dengan cabang manapun.');
 
         $allowedAgencyIds = self::allowedAgencyIdsForBranch((int) $branchId);
-        $agencies = empty($allowedAgencyIds)
+        $agencies         = empty($allowedAgencyIds)
             ? collect()
             : Agency::query()
                 ->whereIn('id', $allowedAgencyIds)
@@ -185,7 +189,7 @@ class BranchCustomerController extends Controller
             $salesQuery->where('is_active', true);
         }
 
-        $sales = $salesQuery->get(['kode_sf', 'nama_sf']);
+        $sales      = $salesQuery->get(['kode_sf', 'nama_sf']);
         $branchName = $user->branch?->name ?? 'Branch';
 
         return view('branch.customers.create', compact('agencies', 'sales', 'branchName'));
@@ -195,7 +199,7 @@ class BranchCustomerController extends Controller
     {
         $user = $request->user();
         abort_if(
-            !$user->branch_id || (int) $customer->branch_id !== (int) $user->branch_id,
+            ! $user->branch_id || (int) $customer->branch_id !== (int) $user->branch_id,
             403,
             'Anda tidak memiliki akses ke data pelanggan cabang lain.'
         );
@@ -203,33 +207,24 @@ class BranchCustomerController extends Controller
         $customer->load([
             'branch:id,name',
             'agency:id,name',
-            'qcRecord.qcByUser:id,name',
+            'qcRecord.qcByUser:id,name,role',
             'qcRecord.calls',
         ]);
 
         return view('branch.customers.show', compact('customer'));
     }
 
-    /**
-     * Filter status QC yang seragam untuk ringkasan kartu KPI & tabel daftar pelanggan.
-     */
     private function applyStatusFilter($query, string $status)
     {
         if ($status === 'complete') {
-            return $query->whereHas(
-                'qcRecord',
-                fn ($q) => $q->whereIn('qc_status', self::COMPLETE_STATUSES)
-            );
+            return $query->whereHas('qcRecord', fn ($q) => $q->whereRaw(self::COMPLETE_SQL));
         }
 
         if ($status === 'progress') {
             return $query->whereHas('qcRecord', function ($q) {
-                $q->where(function ($sub) {
-                    $sub->whereNull('qc_status')
-                        ->orWhereNotIn('qc_status', self::COMPLETE_STATUSES);
-                })
-                ->whereNotNull('final_call_status')
-                ->whereRaw("LOWER(TRIM(final_call_status)) NOT IN ('', 'belum_dihubungi')");
+                $q->whereRaw('NOT (' . self::COMPLETE_SQL . ')')
+                    ->whereNotNull('final_call_status')
+                    ->whereRaw("LOWER(TRIM(final_call_status)) NOT IN ('', 'belum_dihubungi')");
             });
         }
 
@@ -237,13 +232,11 @@ class BranchCustomerController extends Controller
             return $query->where(function ($q) {
                 $q->whereDoesntHave('qcRecord')
                     ->orWhereHas('qcRecord', function ($sub) {
-                        $sub->where(function ($s) {
-                            $s->whereNull('qc_status')
-                                ->orWhereNotIn('qc_status', self::COMPLETE_STATUSES);
-                        })->where(function ($s) {
-                            $s->whereNull('final_call_status')
-                                ->orWhereRaw("LOWER(TRIM(final_call_status)) IN ('', 'belum_dihubungi')");
-                        });
+                        $sub->whereRaw('NOT (' . self::COMPLETE_SQL . ')')
+                            ->where(function ($s) {
+                                $s->whereNull('final_call_status')
+                                    ->orWhereRaw("LOWER(TRIM(final_call_status)) IN ('', 'belum_dihubungi')");
+                            });
                     });
             });
         }
@@ -251,9 +244,6 @@ class BranchCustomerController extends Controller
         return $query;
     }
 
-    /**
-     * Ambil daftar ID agency aktif yang khusus dimiliki cabang tertentu (1 agency = 1 branch).
-     */
     public static function allowedAgencyIdsForBranch(int $branchId): array
     {
         if (! Schema::hasTable('agencies')) {
@@ -269,7 +259,6 @@ class BranchCustomerController extends Controller
                 ->all();
         }
 
-        // Fallback sementara hanya sebelum migrasi kolom branch_id dijalankan
         $activeAgencyIds = DB::table('agencies')
             ->where('is_active', true)
             ->pluck('id')
