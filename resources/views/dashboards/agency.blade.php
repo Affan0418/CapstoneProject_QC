@@ -6,47 +6,46 @@
 @section('content')
 @php
     $user = auth()->user();
-    $agencyName = data_get($user, 'agency.name') ?? ($agency->name ?? session('agency_name') ?? 'Agency Aktif');
-    $branchName = data_get($user, 'agency.branch.name') ?? data_get($user, 'branch.name') ?? ($branchName ?? 'Palembang');
+    $agencyName = data_get($user, 'agency.name') ?? session('agency_name') ?? 'Agency Aktif';
+    $branchName = data_get($user, 'agency.branch.name') ?? data_get($user, 'branch.name') ?? '-';
 
-    $total   = (int) ($totalPelanggan ?? $totalCustomers ?? data_get($stats ?? null, 'total', 0));
-    $selesai = (int) ($sudahQc ?? $qcSelesai ?? data_get($stats ?? null, 'sudah_qc', 0));
-    $belum   = (int) ($belumQc ?? $belumDihubungi ?? max(0, $total - $selesai));
-    $paham   = (int) ($pahamBilling ?? data_get($billingStats ?? null, 'paham', 0));
-    $edukasi = (int) ($perluDiedukasi ?? data_get($billingStats ?? null, 'perlu_diedukasi', 0));
+    $total   = (int) ($totalPelanggan ?? 0);
+    $selesai = (int) ($sudahQc ?? 0);
+    $belum   = (int) ($belumQc ?? max(0, $total - $selesai));
+    $paham   = (int) ($pahamBilling ?? 0);
+    $edukasi = (int) ($perluDiedukasi ?? 0);
 
     $pctSelesai = $total > 0 ? min(100, (int) round(($selesai / $total) * 100)) : 0;
     $pctBelum   = $total > 0 ? min(100, (int) round(($belum / $total) * 100)) : 0;
     $pctPaham   = $total > 0 ? min(100, (int) round(($paham / $total) * 100)) : 0;
     $pctEdukasi = $total > 0 ? min(100, (int) round(($edukasi / $total) * 100)) : 0;
 
-    $activeTab     = (string) request('tab', 'belum_qc');
-    $selectedMonth = (string) request('month', $selectedPeriod ?? 'all');
+    $selectedMonth = (string) ($selectedPeriod ?? 'all');
+    $sfList        = collect($salesPerformance ?? []);
+    $salesLimit    = 10;
+    $totalSalesCount = $sfList->count();
 
-    $queueList = collect($workQueue ?? $pendingCustomers ?? $customers ?? []);
-    $sfList    = collect($salesPerformance ?? $sfPerformance ?? []);
+    $trendLabels   = $trendLabels ?? [];
+    $trendPs       = $trendPs ?? [];
+    $trendQc       = $trendQc ?? [];
+    $trendSub      = $trendSubtitle ?? 'Perbandingan volume pelanggan PS masuk vs selesai QC per bulan';
 
-    $trendLabels = $trendLabels ?? ['Nov 2026', 'Des 2026'];
-    $trendPs     = $trendPs ?? [0, 0];
-    $trendQc     = $trendQc ?? [0, 0];
-
-    $callStatsNormalized = collect($callBreakdown ?? [])->map(function ($item) {
-        $raw = strtolower(trim((string) data_get($item, 'label', '')));
-        $map = [
-            'belum_dihubungi' => 'Belum Dihubungi',
-            'not_connected'   => 'Gagal Dihubungi',
-            'connected'       => 'Tersambung',
-        ];
-        return [
-            'label' => $map[$raw] ?? data_get($item, 'label', 'Belum Dihubungi'),
-            'count' => (int) data_get($item, 'count', 0),
-            'pct'   => (int) data_get($item, 'pct', 0),
-        ];
-    });
+    $callStatsNormalized = collect($callBreakdown ?? []);
     $totalCalls = (int) $callStatsNormalized->sum('count');
 @endphp
 
-{{-- 1. HERO BANNER (IDENTIK BRANCH) --}}
+<style>
+    .ag-dot-red { background: #e11d2e; }
+    .ag-dot-slate { background: #64748b; }
+    .native-progress.ag-progress-red { accent-color: #e11d2e; }
+    .native-progress.ag-progress-red::-webkit-progress-value { background: #e11d2e; }
+    .native-progress.ag-progress-red::-moz-progress-bar { background: #e11d2e; }
+    .native-progress.ag-progress-slate { accent-color: #64748b; }
+    .native-progress.ag-progress-slate::-webkit-progress-value { background: #64748b; }
+    .native-progress.ag-progress-slate::-moz-progress-bar { background: #64748b; }
+</style>
+
+{{-- 1. HERO BANNER --}}
 <section class="hero-banner dash-hero-refined">
     <div class="hero-content">
         <div class="hero-badge-row">
@@ -85,7 +84,7 @@
     </div>
 </section>
 
-{{-- 2. 4 KARTU KPI (100% IDENTIK BRANCH) --}}
+{{-- 2. 4 KARTU KPI --}}
 <section class="kpi-grid">
     <article class="card kpi-card interactive-card kpi-card--clickable tone-red">
         <div class="kpi-card-link">
@@ -125,7 +124,7 @@
                 <span class="kpi-share-pill">{{ $pctSelesai }}%</span>
             </div>
             <div class="kpi-value">{{ number_format($selesai) }}</div>
-            <div class="kpi-sub">Selesai dihubungi &amp; dicatat</div>
+            <div class="kpi-sub">Selesai dihubungi &amp; seluruh tahap valid</div>
             <div class="kpi-sparkline" aria-hidden="true">
                 <svg viewBox="0 0 220 32" preserveAspectRatio="none">
                     <path d="M0,27 Q80,25 150,21 T220,16 L220,32 L0,32 Z" fill="currentColor" fill-opacity="0.10"/>
@@ -149,7 +148,7 @@
                 <span class="kpi-share-pill">{{ $pctBelum }}%</span>
             </div>
             <div class="kpi-value">{{ number_format($belum) }}</div>
-            <div class="kpi-sub">Antrean panggilan verifikasi billing</div>
+            <div class="kpi-sub">Belum selesai QC (termasuk In Progress)</div>
             <div class="kpi-sparkline" aria-hidden="true">
                 <svg viewBox="0 0 220 32" preserveAspectRatio="none">
                     <path d="M0,26 Q75,24 145,19 T220,13 L220,32 L0,32 Z" fill="currentColor" fill-opacity="0.10"/>
@@ -173,7 +172,7 @@
                 <span class="kpi-share-pill">{{ $pctPaham }}%</span>
             </div>
             <div class="kpi-value">{{ number_format($paham) }}</div>
-            <div class="kpi-sub">{{ $edukasi }} pelanggan perlu diedukasi ({{ $pctEdukasi }}%)</div>
+            <div class="kpi-sub">{{ number_format($edukasi) }} pelanggan perlu diedukasi ({{ $pctEdukasi }}%)</div>
             <div class="kpi-sparkline" aria-hidden="true">
                 <svg viewBox="0 0 220 32" preserveAspectRatio="none">
                     <path d="M0,26 Q75,24 145,19 T220,13 L220,32 L0,32 Z" fill="currentColor" fill-opacity="0.10"/>
@@ -192,7 +191,7 @@
                 <span class="title-accent"></span>
                 <div>
                     <h2>Tren Pelanggan PS vs. Selesai QC</h2>
-                    <p>Perbandingan volume pelanggan PS masuk vs selesai QC per bulan</p>
+                    <p>{{ $trendSub }}</p>
                 </div>
             </div>
             <div class="ag-tab-group">
@@ -212,151 +211,73 @@
                 <span class="title-accent"></span>
                 <div>
                     <h2>Status Koneksi Panggilan</h2>
-                    <p>Distribusi status sambungan dari seluruh upaya call QC</p>
+                    <p>Distribusi status sambungan terakhir per pelanggan</p>
                 </div>
             </div>
-            <span class="badge badge-neutral">{{ $totalCalls }} Panggilan</span>
+            <span class="badge badge-neutral">{{ number_format($totalCalls) }} Pelanggan</span>
         </div>
 
         <div class="billing-interactive-layout">
             <div class="donut-wrapper">
                 <canvas id="agencyCallChart" class="ag-call-donut" width="152" height="152"></canvas>
                 <div class="donut-center-label">
-                    <strong>{{ $totalCalls }}</strong>
-                    <span>Total Call</span>
+                    <strong>{{ number_format($totalCalls) }}</strong>
+                    <span>Total Data</span>
                 </div>
             </div>
 
             <div class="billing-legend-list">
-                @forelse($callStatsNormalized as $idx => $cs)
-                    @php
-                        $dotCls  = $idx === 0 ? 'dot-green' : ($idx === 1 ? 'dot-amber' : 'dot-blue');
-                        $progCls = $idx === 0 ? '' : ($idx === 1 ? 'progress-amber' : 'progress-blue');
-                    @endphp
+                @forelse($callStatsNormalized as $cs)
                     <div class="billing-legend-item">
                         <div class="progress-meta">
-                            <span class="progress-name"><i class="legend-dot {{ $dotCls }}"></i>{{ $cs['label'] }}</span>
-                            <span class="progress-stat"><strong>{{ $cs['pct'] }}%</strong> <small>({{ $cs['count'] }})</small></span>
+                            <span class="progress-name"><i class="legend-dot {{ $cs['dot_class'] }}"></i>{{ $cs['label'] }}</span>
+                            <span class="progress-stat"><strong>{{ $cs['pct'] }}%</strong> <small>({{ number_format($cs['count']) }})</small></span>
                         </div>
-                        <progress class="native-progress {{ $progCls }}" value="{{ min(100, max(0, $cs['pct'])) }}" max="100"></progress>
+                        <progress class="native-progress {{ $cs['progress_class'] }}" value="{{ min(100, max(0, $cs['pct'])) }}" max="100"></progress>
                     </div>
                 @empty
-                    <div class="empty-state">Belum ada riwayat panggilan tercatat.</div>
+                    <div class="empty-state">Belum ada data status panggilan.</div>
                 @endforelse
             </div>
         </div>
     </section>
 </div>
 
-{{-- 4. DAFTAR KERJA PANGGILAN QC (FULL WIDTH) --}}
-<section class="card table-card">
-    <div class="card-header">
-        <div class="card-title-wrap">
-            <span class="title-accent"></span>
-            <div>
-                <h2>Daftar Kerja Panggilan QC</h2>
-                <p>Klik baris Sales Force pada tabel di bawah untuk menyaring antrean</p>
-            </div>
-        </div>
-        @if(\Illuminate\Support\Facades\Route::has('agency.customers.index'))
-            <a href="{{ route('agency.customers.index') }}" class="btn btn-sm btn-outline">Lihat Semua</a>
-        @endif
-    </div>
-
-    <div class="ag-queue-toolbar">
-        <div class="ag-tab-group">
-            <a href="{{ url()->current() }}?tab=belum_qc&month={{ $selectedMonth }}" class="ag-tab-btn {{ $activeTab !== 'perlu_diedukasi' ? 'is-active' : '' }}">
-                Belum QC
-            </a>
-            <a href="{{ url()->current() }}?tab=perlu_diedukasi&month={{ $selectedMonth }}" class="ag-tab-btn {{ $activeTab === 'perlu_diedukasi' ? 'is-active' : '' }}">
-                Perlu Diedukasi / Follow Up
-            </a>
-        </div>
-
-        <div class="table-search-box">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-            </svg>
-            <input type="text" id="agQueueSearch" placeholder="Cari nama, MSISDN, SF...">
-        </div>
-    </div>
-
-    <div class="table-responsive">
-        <table class="data-table" id="agQueueTable">
-            <thead>
-                <tr>
-                    <th>Pelanggan / Service ID</th>
-                    <th>No. HP Utama</th>
-                    <th>Tanggal PS</th>
-                    <th>Sales Force</th>
-                    <th class="text-right">Aksi</th>
-                </tr>
-            </thead>
-            <tbody>
-                @forelse($queueList as $qItem)
-                    @php
-                        $custName = data_get($qItem, 'nama_pelanggan') ?? data_get($qItem, 'customer_name') ?? data_get($qItem, 'name', '-');
-                        $sid      = data_get($qItem, 'service_id') ?? data_get($qItem, 'sid');
-                        $phone    = data_get($qItem, 'no_hp_utama') ?? data_get($qItem, 'no_hp') ?? data_get($qItem, 'msisdn') ?? data_get($qItem, 'phone', '');
-                        $sfName   = data_get($qItem, 'nama_sf') ?? data_get($qItem, 'sales_name') ?: 'Tanpa SF';
-                        $psDate   = data_get($qItem, 'tanggal_ps') ?? data_get($qItem, 'ps_date');
-                    @endphp
-                    <tr data-sf="{{ strtolower($sfName) }}">
-                        <td>
-                            <div class="customer-cell-inline">
-                                <strong>{{ $custName }}</strong>
-                                @if($sid)
-                                    <span class="sid-pill">
-                                        <span class="sid-pill-prefix">SID</span>
-                                        <span class="sid-pill-code">{{ $sid }}</span>
-                                    </span>
-                                @endif
-                            </div>
-                        </td>
-                        <td>
-                            @if($phone)
-                                <button type="button" class="phone-copy-inline ag-copy-btn" data-copy="{{ $phone }}">{{ $phone }}</button>
-                            @else
-                                <span class="muted">-</span>
-                            @endif
-                        </td>
-                        <td>{{ $psDate ? \Carbon\Carbon::parse($psDate)->format('d M Y') : '-' }}</td>
-                        <td>{{ $sfName }}</td>
-                        <td class="text-right">
-                            @if(\Illuminate\Support\Facades\Route::has('agency.customers.qc.edit'))
-                                <a href="{{ route('agency.customers.qc.edit', data_get($qItem, 'id')) }}" class="btn btn-sm btn-primary">Input QC &rsaquo;</a>
-                            @endif
-                        </td>
-                    </tr>
-                @empty
-                    <tr>
-                        <td colspan="5" class="empty-cell">Tidak ada antrean panggilan QC pada kategori ini.</td>
-                    </tr>
-                @endforelse
-            </tbody>
-        </table>
-    </div>
-</section>
-
-{{-- 5. PERFORMA TIM SALES FORCE (FULL WIDTH) --}}
+{{-- 4. PERFORMA TIM SALES FORCE (TOP 10 DEFAULT + SEARCH SELURUH SALES + PAHAM BILLING) --}}
 <section class="card table-card">
     <div class="card-header">
         <div class="card-title-wrap">
             <span class="title-accent"></span>
             <div>
                 <h2>Performa Tim Sales Force</h2>
-                <p>Klik baris Sales Force untuk memfilter daftar panggilan QC di atas</p>
+                <p>Menampilkan peringkat 1&ndash;{{ $salesLimit }} secara default &bull; gunakan pencarian untuk cek seluruh Sales</p>
             </div>
         </div>
-        <span class="badge badge-neutral">{{ $sfList->count() }} Sales</span>
+
+        <div class="table-header-tools">
+            <div class="table-search-box">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                <input type="search" id="agencySalesSearch" placeholder="Cari kode atau nama sales..." autocomplete="off">
+            </div>
+            <span class="badge badge-neutral" id="agencySalesCountBadge">
+                @if($totalSalesCount > $salesLimit)
+                    Top {{ $salesLimit }} / {{ $totalSalesCount }} Sales
+                @else
+                    {{ $totalSalesCount }} Sales
+                @endif
+            </span>
+        </div>
     </div>
 
     <div class="table-responsive">
-        <table class="data-table">
+        <table class="data-table" id="agencySalesTable">
             <thead>
                 <tr>
                     <th>Peringkat</th>
-                    <th>Nama Sales Force</th>
+                    <th>Kode Sales</th>
+                    <th>Nama Sales</th>
                     <th>Pelanggan PS</th>
                     <th>QC Complete</th>
                     <th>Paham Billing</th>
@@ -366,18 +287,27 @@
             <tbody>
                 @forelse($sfList as $idx => $sf)
                     @php
-                        $sfLabel = data_get($sf, 'nama_sf') ?: 'Tanpa SF';
-                        $sfTot   = (int) data_get($sf, 'total', 0);
-                        $sfDone  = (int) data_get($sf, 'sudah_qc', 0);
-                        $sfPct   = $sfTot > 0 ? round(($sfDone / $sfTot) * 100) : 0;
-                        $rankCls = $idx === 0 ? 'rank-1' : ($idx === 1 ? 'rank-2' : ($idx === 2 ? 'rank-3' : 'rank-default'));
+                        $rankNum    = $idx + 1;
+                        $sfCode     = (string) data_get($sf, 'kode_sf', '-');
+                        $sfName     = (string) data_get($sf, 'nama_sf', 'Tanpa SF');
+                        $sfTot      = (int) data_get($sf, 'total', 0);
+                        $sfDone     = (int) data_get($sf, 'sudah_qc', 0);
+                        $sfPaham    = (int) data_get($sf, 'paham_billing', 0);
+                        $sfPct      = $sfTot > 0 ? (int) round(($sfDone / $sfTot) * 100) : 0;
+                        $rankCls    = $rankNum === 1 ? 'rank-1' : ($rankNum === 2 ? 'rank-2' : ($rankNum === 3 ? 'rank-3' : 'rank-default'));
+                        $searchText = mb_strtolower(trim($sfCode . ' ' . $sfName));
                     @endphp
-                    <tr class="ag-sf-row" data-sf-target="{{ strtolower($sfLabel) }}">
-                        <td><span class="rank-badge {{ $rankCls }}">{{ $idx + 1 }}</span></td>
-                        <td><strong>{{ $sfLabel }}</strong></td>
+                    <tr
+                        data-sales-row="1"
+                        data-rank="{{ $rankNum }}"
+                        data-search="{{ $searchText }}"
+                        @if($rankNum > $salesLimit) style="display: none;" @endif>
+                        <td><span class="rank-badge {{ $rankCls }}">{{ $rankNum }}</span></td>
+                        <td><strong>{{ $sfCode }}</strong></td>
+                        <td>{{ $sfName }}</td>
                         <td><strong>{{ number_format($sfTot) }}</strong></td>
                         <td><span class="badge badge-success">{{ number_format($sfDone) }}</span></td>
-                        <td><span class="badge badge-info">{{ number_format((int) data_get($sf, 'paham_billing', 0)) }}</span></td>
+                        <td><span class="badge badge-info">{{ number_format($sfPaham) }}</span></td>
                         <td class="text-right">
                             <div class="inline-bar-cell">
                                 <progress class="native-progress mini-progress" value="{{ $sfPct }}" max="100"></progress>
@@ -387,12 +317,29 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="6" class="empty-cell">Belum ada data Sales Force untuk ditampilkan.</td>
+                        <td colspan="7" class="empty-cell">Belum ada data Sales Force untuk ditampilkan.</td>
                     </tr>
                 @endforelse
+
+                @if($totalSalesCount > 0)
+                    <tr id="agencySalesEmptySearch" style="display: none;">
+                        <td colspan="7" class="empty-cell">Sales tidak ditemukan untuk kata kunci tersebut.</td>
+                    </tr>
+                @endif
             </tbody>
         </table>
     </div>
+
+    @if($totalSalesCount > $salesLimit)
+        <div id="agencySalesFooter" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px; border-top: 1px solid #f1f5f9; flex-wrap: wrap;">
+            <small class="muted" id="agencySalesFooterText">
+                Menampilkan peringkat 1&ndash;{{ $salesLimit }} dari {{ $totalSalesCount }} Sales.
+            </small>
+            <button type="button" class="btn btn-sm btn-outline" id="agencySalesToggleBtn">
+                Tampilkan Semua ({{ $totalSalesCount }} Sales)
+            </button>
+        </div>
+    @endif
 </section>
 
 <script type="application/json" id="agencyChartPayload">
@@ -402,6 +349,7 @@
     'trendQc'     => array_values((array) $trendQc),
     'callLabels'  => $callStatsNormalized->pluck('label')->values()->all(),
     'callCounts'  => $callStatsNormalized->pluck('count')->values()->all(),
+    'callColors'  => $callStatsNormalized->pluck('color')->values()->all(),
 ]) !!}
 </script>
 
@@ -412,6 +360,7 @@
         const payloadEl = document.getElementById('agencyChartPayload');
         const payload = payloadEl ? JSON.parse(payloadEl.textContent || '{}') : {};
 
+        // 1. Grafik Tren PS vs Selesai QC
         const trendCanvas = document.getElementById('agencyTrendChart');
         let trendChart = null;
         if (trendCanvas && typeof Chart !== 'undefined') {
@@ -460,9 +409,11 @@
             });
         }
 
+        // 2. Grafik Donut Status Koneksi Panggilan
         const callCanvas = document.getElementById('agencyCallChart');
         if (callCanvas && typeof Chart !== 'undefined') {
             const counts = payload.callCounts || [];
+            const colors = payload.callColors || ['#16a34a', '#f59e0b', '#e11d2e', '#64748b'];
             const hasCalls = counts.reduce((a, b) => a + b, 0) > 0;
             new Chart(callCanvas, {
                 type: 'doughnut',
@@ -470,7 +421,7 @@
                     labels: payload.callLabels || ['Belum Dihubungi'],
                     datasets: [{
                         data: hasCalls ? counts : [1],
-                        backgroundColor: hasCalls ? ['#16a34a', '#f59e0b', '#2563eb', '#e11d2e'] : ['#e2e8f0'],
+                        backgroundColor: hasCalls ? colors : ['#e2e8f0'],
                         borderWidth: 0
                     }]
                 },
@@ -486,44 +437,73 @@
             });
         }
 
-        document.querySelectorAll('.ag-copy-btn').forEach(function (btn) {
-            btn.addEventListener('click', function () {
-                const val = this.dataset.copy || '';
-                navigator.clipboard?.writeText(val);
-                this.textContent = 'Tersalin';
-                this.classList.add('is-copied');
-                setTimeout(() => {
-                    this.textContent = val;
-                    this.classList.remove('is-copied');
-                }, 1200);
-            });
-        });
+        // 3. Performa Tim Sales Force (Top 10 Default + Search seluruh Sales + Toggle Lihat Semua)
+        const SALES_LIMIT = 10;
+        const salesTable  = document.getElementById('agencySalesTable');
+        const salesSearch = document.getElementById('agencySalesSearch');
+        const salesBadge  = document.getElementById('agencySalesCountBadge');
+        const emptyRow    = document.getElementById('agencySalesEmptySearch');
+        const footerText  = document.getElementById('agencySalesFooterText');
+        const toggleBtn   = document.getElementById('agencySalesToggleBtn');
 
-        const queueInput = document.getElementById('agQueueSearch');
-        const queueRows = document.querySelectorAll('#agQueueTable tbody tr');
-        if (queueInput) {
-            queueInput.addEventListener('input', function () {
-                const q = this.value.toLowerCase().trim();
-                queueRows.forEach(function (row) {
-                    if (row.children.length === 1) return;
-                    row.style.display = row.textContent.toLowerCase().includes(q) ? '' : 'none';
+        if (salesTable) {
+            const salesRows = Array.from(salesTable.querySelectorAll('tbody tr[data-sales-row="1"]'));
+            const totalRows = salesRows.length;
+            let showAll = false;
+
+            function renderSalesTable() {
+                const q = (salesSearch?.value || '').toLowerCase().trim();
+                let visibleCount = 0;
+
+                salesRows.forEach(function (row) {
+                    const rank = Number(row.dataset.rank || 0);
+                    const haystack = row.dataset.search || '';
+                    const isVisible = q !== ''
+                        ? haystack.includes(q)
+                        : (showAll || rank <= SALES_LIMIT);
+
+                    row.style.display = isVisible ? '' : 'none';
+                    if (isVisible) visibleCount++;
                 });
+
+                if (emptyRow) {
+                    emptyRow.style.display = (q !== '' && visibleCount === 0) ? '' : 'none';
+                }
+
+                if (salesBadge) {
+                    if (q !== '') {
+                        salesBadge.textContent = visibleCount + ' ditemukan';
+                    } else if (showAll || totalRows <= SALES_LIMIT) {
+                        salesBadge.textContent = totalRows + ' Sales';
+                    } else {
+                        salesBadge.textContent = 'Top ' + SALES_LIMIT + ' / ' + totalRows + ' Sales';
+                    }
+                }
+
+                if (footerText) {
+                    if (q !== '') {
+                        footerText.textContent = 'Menampilkan ' + visibleCount + ' hasil dari total ' + totalRows + ' Sales (nomor peringkat asli tetap dipertahankan).';
+                    } else if (showAll) {
+                        footerText.textContent = 'Menampilkan seluruh ' + totalRows + ' Sales.';
+                    } else {
+                        footerText.textContent = 'Menampilkan peringkat 1–' + SALES_LIMIT + ' dari ' + totalRows + ' Sales.';
+                    }
+                }
+
+                if (toggleBtn) {
+                    toggleBtn.style.display = q !== '' ? 'none' : '';
+                    toggleBtn.textContent = showAll
+                        ? 'Ringkas ke Top ' + SALES_LIMIT
+                        : 'Tampilkan Semua (' + totalRows + ' Sales)';
+                }
+            }
+
+            salesSearch?.addEventListener('input', renderSalesTable);
+            toggleBtn?.addEventListener('click', function () {
+                showAll = !showAll;
+                renderSalesTable();
             });
         }
-
-        let activeSf = '';
-        document.querySelectorAll('.ag-sf-row').forEach(function (sfRow) {
-            sfRow.addEventListener('click', function () {
-                const target = this.dataset.sfTarget || '';
-                document.querySelectorAll('.ag-sf-row').forEach(r => r.classList.remove('is-selected'));
-                activeSf = (activeSf === target) ? '' : target;
-                if (activeSf) this.classList.add('is-selected');
-                queueRows.forEach(function (row) {
-                    if (row.children.length === 1) return;
-                    row.style.display = (!activeSf || row.dataset.sf === activeSf) ? '' : 'none';
-                });
-            });
-        });
     });
 </script>
 @endpush

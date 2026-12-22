@@ -1,19 +1,18 @@
 <?php
 
-use App\Http\Controllers\AuthController;
-use App\Http\Controllers\RegionDashboardController;
-use App\Http\Controllers\BranchDashboardController;
+use App\Http\Controllers\AgencyCustomerController;
 use App\Http\Controllers\AgencyDashboardController;
+use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BranchCustomerController;
 use App\Http\Controllers\BranchCustomerExcelController;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\BranchDashboardController;
+use App\Http\Controllers\QcController;
 use App\Http\Controllers\RegionAgencyController;
+use App\Http\Controllers\RegionDashboardController;
 use App\Http\Controllers\RegionReportController;
-use Illuminate\Http\Request;
-use App\Http\Controllers\AgencyCustomerController;
+use Illuminate\Support\Facades\Route;
 
-Route::get('/', fn() => redirect()->route('login'));
+Route::get('/', fn () => redirect()->route('login'));
 
 Route::middleware('guest')->group(function () {
     Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
@@ -22,16 +21,19 @@ Route::middleware('guest')->group(function () {
 
 Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
-    Route::get('/dashboard', fn() => redirect()->route(auth()->user()->homeRoute()))->name('dashboard');
+    Route::get('/dashboard', fn () => redirect()->route(auth()->user()->homeRoute()))->name('dashboard');
 
     Route::middleware('role:region')->prefix('region')->name('region.')->group(function () {
         Route::get('/dashboard', [RegionDashboardController::class, 'index'])->name('dashboard');
         Route::get('/agencies', [RegionAgencyController::class, 'index'])->name('agencies.index');
         Route::get('/reports', [RegionReportController::class, 'index'])->name('reports.index');
         Route::get('/reports/export', [RegionReportController::class, 'exportCsv'])->name('reports.export');
+
+        Route::get('/customers/{customer}/qc', [QcController::class, 'edit'])->name('customers.qc.edit');
+        Route::match(['put', 'patch'], '/customers/{customer}/qc', [QcController::class, 'update'])->name('customers.qc.update');
     });
 
-    Route::middleware(['auth', 'role:admin_branch'])
+    Route::middleware('role:admin_branch')
         ->prefix('branch')
         ->name('branch.')
         ->group(function () {
@@ -60,16 +62,21 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::get('/customers/export', [BranchCustomerExcelController::class, 'export'])
                 ->name('customers.export');
 
+            Route::get('/customers/{customer}/qc', [QcController::class, 'edit'])
+                ->name('customers.qc.edit');
+
+            Route::match(['put', 'patch'], '/customers/{customer}/qc', [QcController::class, 'update'])
+                ->name('customers.qc.update');
+
             Route::get('/customers/{customer}', [BranchCustomerController::class, 'show'])
                 ->name('customers.show');
         });
 
-    // Gabungkan ke dalam grup middleware & prefix agency yang sudah ada di routes/web.php
-    Route::middleware(['auth'])->prefix('agency')->name('agency.')->group(function () {
+    Route::middleware('role:agency')->prefix('agency')->name('agency.')->group(function () {
         Route::get('/dashboard', [AgencyDashboardController::class, 'index'])->name('dashboard');
 
         Route::get('/customers', [AgencyCustomerController::class, 'index'])->name('customers.index');
-        Route::get('/customers/{customer}/qc', [AgencyCustomerController::class, 'editQc'])->name('customers.qc.edit');
-        Route::match(['put', 'patch'], '/customers/{customer}/qc', [AgencyCustomerController::class, 'updateQc'])->name('customers.qc.update');
+        Route::get('/customers/{customer}/qc', [QcController::class, 'edit'])->name('customers.qc.edit');
+        Route::match(['put', 'patch'], '/customers/{customer}/qc', [QcController::class, 'update'])->name('customers.qc.update');
     });
 });

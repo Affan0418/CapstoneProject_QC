@@ -7,85 +7,76 @@
 @php
 use Illuminate\Support\Facades\Route;
 
-$selectedBranch = (string) request('branch_id', $branchId ?? '');
-$selectedAgency = (string) request('agency_id', $agencyId ?? '');
-$selectedQc = (string) request('qc_status', request('status_qc', request('status', '')));
-$selectedBilling = (string) request('billing_status', request('pemahaman_billing', ''));
-$selectedMonth = (string) request('month', request('periode', $selectedPeriod ?? 'all'));
+$selectedBranch  = (string) ($branchId ?? request('branch_id', ''));
+$selectedAgency  = (string) ($agencyId ?? request('agency_id', ''));
+$selectedQc      = (string) ($qcStatus ?? request('qc_status', ''));
+$selectedBilling = (string) ($billingStatus ?? request('billing_status', ''));
+$selectedMonth   = (string) ($selectedPeriod ?? request('month', 'all'));
+$searchQuery     = (string) ($search ?? request('q', request('search', '')));
 
-$hasActiveFilter = $selectedBranch !== ''
-|| $selectedAgency !== ''
-|| $selectedQc !== ''
-|| $selectedBilling !== ''
-|| ($selectedMonth !== '' && $selectedMonth !== 'all');
+$scopeBranchLabel = $selectedBranchName ?? 'Semua Branch (Sumbagsel)';
+$scopeAgencyLabel = $selectedAgencyName ?? 'Semua Agency (SPV)';
+$activeMonthLabel = $selectedPeriodLabel ?? 'Semua Periode';
 
-$branchList = collect($branches ?? []);
-$agencyList = collect($agencies ?? []);
+$isFilterActive = (bool) ($hasActiveFilter ?? (
+    $selectedBranch !== ''
+    || $selectedAgency !== ''
+    || $selectedQc !== ''
+    || $selectedBilling !== ''
+    || ($selectedMonth !== '' && $selectedMonth !== 'all')
+    || $searchQuery !== ''
+));
+
+$branchList   = collect($branches ?? []);
+$agencyList   = collect($agencies ?? []);
 $monthOptions = collect($periods ?? $months ?? []);
 
-if ($monthOptions->isEmpty()) {
-$monthOptions = collect(range(0, 5))->map(function ($i) {
-$dt = \Carbon\Carbon::create(2026, 12, 1)->subMonths($i);
-return [
-'value' => $dt->format('Y-m'),
-'label' => $dt->locale('id')->translatedFormat('F Y'),
-];
-});
-}
-
-$activeMonthLabel = $selectedMonth === 'all'
-? 'Semua Periode'
-: (data_get($monthOptions->firstWhere('value', $selectedMonth), 'label') ?? $selectedMonth);
-
-$rawReports = $reports ?? $customers ?? $qcReports ?? $records ?? $data ?? [];
+$rawReports  = $reports ?? $customers ?? $qcReports ?? $records ?? $data ?? [];
 $isPaginated = is_object($rawReports) && method_exists($rawReports, 'items');
-$reportRows = collect($isPaginated ? $rawReports->items() : $rawReports);
+$reportRows  = collect($isPaginated ? $rawReports->items() : $rawReports);
 
-// Statistik KPI (mengambil dari controller jika tersedia, atau hitung otomatis dari koleksi)
-$totalData = (int) ($totalPelanggan ?? $totalCustomers ?? data_get($stats ?? null, 'total', $isPaginated ? $rawReports->total() : $reportRows->count()));
-$qcSelesai = (int) ($qcSelesai ?? $sudahQc ?? data_get($stats ?? null, 'sudah_qc', $reportRows->filter(function ($r) {
-$st = strtolower((string) (data_get($r, 'qc_status') ?? data_get($r, 'status_qc') ?? ''));
-return str_contains($st, 'complete') || str_contains($st, 'selesai') || $st === 'sudah_qc';
-})->count()));
+$totalData    = (int) ($totalPelanggan ?? $totalCustomers ?? ($isPaginated ? $rawReports->total() : $reportRows->count()));
+$qcSelesaiVal = (int) ($qcSelesai ?? $sudahQc ?? 0);
+$pahamCount   = (int) ($pahamBilling ?? 0);
+$edukasiCount = (int) ($perluDiedukasi ?? 0);
 
-$pahamCount = (int) ($pahamBilling ?? data_get($stats ?? null, 'paham_billing', $reportRows->filter(function ($r) {
-$b = strtolower((string) (data_get($r, 'billing_status') ?? data_get($r, 'pemahaman_billing') ?? ''));
-return str_contains($b, 'paham') && !str_contains($b, 'belum') && !str_contains($b, 'tidak');
-})->count()));
-
-$edukasiCount = (int) ($perluDiedukasi ?? data_get($stats ?? null, 'perlu_edukasi', $reportRows->filter(function ($r) {
-$b = strtolower((string) (data_get($r, 'billing_status') ?? data_get($r, 'pemahaman_billing') ?? ''));
-return str_contains($b, 'edukasi') || str_contains($b, 'tidak_paham');
-})->count()));
-
-$pctSelesai = $totalData > 0 ? (int) round(($qcSelesai / $totalData) * 100) : 0;
-$pctPaham = $totalData > 0 ? (int) round(($pahamCount / $totalData) * 100) : 0;
+$pctSelesai = $totalData > 0 ? (int) round(($qcSelesaiVal / $totalData) * 100) : 0;
+$pctPaham   = $totalData > 0 ? (int) round(($pahamCount / $totalData) * 100) : 0;
 $pctEdukasi = $totalData > 0 ? (int) round(($edukasiCount / $totalData) * 100) : 0;
 
-// Resolusi URL Export CSV / Excel
-$exportRouteName = collect([
-'region.reports.export',
-'region.reports.excel',
-'region.reports.csv',
-'region.report.export',
-])->first(fn ($r) => Route::has($r));
+$exportParams = array_filter([
+    'branch_id'      => $selectedBranch !== '' ? $selectedBranch : null,
+    'agency_id'      => $selectedAgency !== '' ? $selectedAgency : null,
+    'qc_status'      => $selectedQc !== '' ? $selectedQc : null,
+    'billing_status' => $selectedBilling !== '' ? $selectedBilling : null,
+    'month'          => ($selectedMonth !== '' && $selectedMonth !== 'all') ? $selectedMonth : null,
+    'q'              => $searchQuery !== '' ? $searchQuery : null,
+], fn ($v) => $v !== null);
 
-$exportUrl = $exportRouteName
-? route($exportRouteName, request()->query())
-: url()->current() . '?' . http_build_query(array_merge(request()->query(), ['export' => 'csv']));
+$exportUrl = Route::has('region.reports.export')
+    ? route('region.reports.export', $exportParams)
+    : url()->current() . '?' . http_build_query(array_merge($exportParams, ['export' => 'csv']));
 @endphp
 
-{{-- 1. HERO BANNER (IDENTIK DASHBOARD REGION & MONITORING AGENCY) --}}
+@if (session('success'))
+    <div class="branch-alert branch-alert--success no-print" role="status" style="margin-bottom: 16px;">
+        <strong>Berhasil.</strong> {{ session('success') }}
+    </div>
+@endif
+
+{{-- 1. HERO BANNER --}}
 <section class="hero-banner dash-hero-refined">
     <div class="hero-content">
         <div class="hero-badge-row">
             <span class="live-dot"></span>
-            <span>Rekapitulasi &amp; Export Data &bull; {{ $activeMonthLabel }}</span>
+            <span>Rekapitulasi, Audit &amp; QC Data &bull; {{ $activeMonthLabel }}</span>
         </div>
         <h1>Laporan Hasil Quality Control</h1>
-        <p>Unduh dan audit rincian hasil panggilan QC pelanggan, pemahaman tagihan, serta catatan verifikasi per <strong>Branch</strong> dan <strong>Agency</strong>.</p>
+        <p>Unduh, audit, dan lakukan input atau koreksi hasil panggilan QC pelanggan per <strong>Branch</strong> dan <strong>Agency</strong>.</p>
         <div class="dash-hero-meta">
-            <span>Wilayah: <strong>Region Sumbagsel</strong></span>
+            <span>Wilayah: <strong>{{ $scopeBranchLabel }}</strong></span>
+            <span class="dash-meta-dot">&bull;</span>
+            <span>Agency: <strong>{{ $scopeAgencyLabel }}</strong></span>
             <span class="dash-meta-dot">&bull;</span>
             <span>Periode: <strong>{{ $activeMonthLabel }}</strong></span>
             <span class="dash-meta-dot">&bull;</span>
@@ -114,25 +105,36 @@ $exportUrl = $exportRouteName
     </div>
 </section>
 
-{{-- 2. FILTER BAR 5 KOLOM SEJAJAR --}}
+{{-- 2. FILTER BAR 5 KOLOM --}}
 <section class="card rg-filter-card no-print">
     <div class="rg-filter-top">
         <span class="rg-filter-caption">Filter Audit &amp; Rekapitulasi Laporan</span>
         <div class="rg-filter-top-actions">
-            <a href="{{ url()->current() }}" class="btn btn-outline" style="height: 44px; display: inline-flex; align-items: center; justify-content: center;">
-                Reset Filter
-            </a>
+            @if($isFilterActive)
+                <a href="{{ route('region.reports.index') }}" class="btn btn-outline" style="height: 44px; display: inline-flex; align-items: center; justify-content: center;">
+                    Reset Filter
+                </a>
+            @else
+                <button type="button" class="btn btn-outline" disabled style="height: 44px; display: inline-flex; align-items: center; justify-content: center; opacity: 0.45; cursor: not-allowed;">
+                    Reset Filter
+                </button>
+            @endif
         </div>
     </div>
 
-    <form method="GET" action="{{ url()->current() }}" class="rg-report-filter-grid">
+    <form method="GET" action="{{ route('region.reports.index') }}" class="rg-report-filter-grid">
+        @if($searchQuery !== '')
+            <input type="hidden" name="q" value="{{ $searchQuery }}">
+        @endif
+
         <div class="rg-filter-item">
             <label for="rpBranchSelect">Area / Branch</label>
-            <select id="rpBranchSelect" name="branch_id" class="rg-select" onchange="this.form.submit()">
+            <select id="rpBranchSelect" name="branch_id" class="rg-select"
+                onchange="const ag = document.getElementById('rpAgencySelect'); if (ag) ag.value = ''; this.form.submit();">
                 <option value="">Semua Branch (Sumbagsel)</option>
                 @foreach($branchList as $brKey => $br)
                 @php
-                $brId = is_scalar($br) ? (string) $brKey : (string) data_get($br, 'id', $brKey);
+                $brId   = is_scalar($br) ? (string) $brKey : (string) data_get($br, 'id', $brKey);
                 $brName = is_scalar($br) ? (string) $br : (data_get($br, 'name') ?? data_get($br, 'branch_name') ?? data_get($br, 'nama_branch', '-'));
                 @endphp
                 <option value="{{ $brId }}" {{ $selectedBranch === $brId ? 'selected' : '' }}>
@@ -145,10 +147,10 @@ $exportUrl = $exportRouteName
         <div class="rg-filter-item">
             <label for="rpAgencySelect">Agency (SPV)</label>
             <select id="rpAgencySelect" name="agency_id" class="rg-select" onchange="this.form.submit()">
-                <option value="">Semua Agency (SPV)</option>
+                <option value="">{{ $selectedBranchName ? 'Semua Agency di ' . $selectedBranchName : 'Semua Agency (SPV)' }}</option>
                 @foreach($agencyList as $agKey => $ag)
                 @php
-                $agId = is_scalar($ag) ? (string) $agKey : (string) data_get($ag, 'id', $agKey);
+                $agId   = is_scalar($ag) ? (string) $agKey : (string) data_get($ag, 'id', $agKey);
                 $agName = is_scalar($ag) ? (string) $ag : (data_get($ag, 'name') ?? data_get($ag, 'agency_name') ?? data_get($ag, 'nama_agency', '-'));
                 @endphp
                 <option value="{{ $agId }}" {{ $selectedAgency === $agId ? 'selected' : '' }}>
@@ -162,9 +164,9 @@ $exportUrl = $exportRouteName
             <label for="rpQcSelect">Status QC</label>
             <select id="rpQcSelect" name="qc_status" class="rg-select" onchange="this.form.submit()">
                 <option value="" {{ $selectedQc === '' ? 'selected' : '' }}>Semua Status QC</option>
-                <option value="complete" {{ in_array($selectedQc, ['complete', 'sudah_qc', 'selesai'], true) ? 'selected' : '' }}>QC Selesai</option>
+                <option value="complete" {{ $selectedQc === 'complete' ? 'selected' : '' }}>QC Selesai</option>
                 <option value="in_progress" {{ $selectedQc === 'in_progress' ? 'selected' : '' }}>QC In Progress</option>
-                <option value="belum_qc" {{ in_array($selectedQc, ['belum_qc', 'belum_dihubungi'], true) ? 'selected' : '' }}>Belum Dihubungi</option>
+                <option value="belum_qc" {{ $selectedQc === 'belum_qc' ? 'selected' : '' }}>Belum Dihubungi</option>
             </select>
         </div>
 
@@ -172,8 +174,8 @@ $exportUrl = $exportRouteName
             <label for="rpBillingSelect">Pemahaman Billing</label>
             <select id="rpBillingSelect" name="billing_status" class="rg-select" onchange="this.form.submit()">
                 <option value="" {{ $selectedBilling === '' ? 'selected' : '' }}>Semua Status Billing</option>
-                <option value="paham" {{ in_array($selectedBilling, ['paham', 'sudah_paham'], true) ? 'selected' : '' }}>Sudah Paham</option>
-                <option value="perlu_edukasi" {{ in_array($selectedBilling, ['perlu_edukasi', 'perlu_diedukasi'], true) ? 'selected' : '' }}>Perlu Diedukasi</option>
+                <option value="paham" {{ $selectedBilling === 'paham' ? 'selected' : '' }}>Sudah Paham</option>
+                <option value="perlu_diedukasi" {{ in_array($selectedBilling, ['perlu_edukasi', 'perlu_diedukasi'], true) ? 'selected' : '' }}>Perlu Diedukasi</option>
                 <option value="belum_dikonfirmasi" {{ $selectedBilling === 'belum_dikonfirmasi' ? 'selected' : '' }}>Belum Dikonfirmasi</option>
             </select>
         </div>
@@ -196,7 +198,7 @@ $exportUrl = $exportRouteName
     </form>
 </section>
 
-{{-- 3. 4 KARTU KPI RINGKASAN LAPORAN --}}
+{{-- 3. 4 KARTU KPI --}}
 <section class="kpi-grid">
     <article class="card kpi-card interactive-card kpi-card--clickable tone-red">
         <div class="kpi-card-link">
@@ -239,8 +241,8 @@ $exportUrl = $exportRouteName
                 </div>
                 <span class="kpi-share-pill">{{ $pctSelesai }}%</span>
             </div>
-            <div class="kpi-value">{{ number_format($qcSelesai) }}</div>
-            <div class="kpi-sub">Terverifikasi lengkap oleh Agency</div>
+            <div class="kpi-value">{{ number_format($qcSelesaiVal) }}</div>
+            <div class="kpi-sub">Pelanggan terverifikasi lengkap</div>
             <div class="kpi-sparkline" aria-hidden="true">
                 <svg viewBox="0 0 220 32" preserveAspectRatio="none">
                     <path d="M0,27 Q80,25 150,21 T220,16 L220,32 L0,32 Z" fill="currentColor" fill-opacity="0.10" />
@@ -308,18 +310,34 @@ $exportUrl = $exportRouteName
             <span class="title-accent"></span>
             <div>
                 <h2>Rincian Hasil Panggilan &amp; Verifikasi QC</h2>
-                <p>Daftar pelanggan beserta status panggilan, pemahaman billing, dan catatan verifikasi</p>
+                <p>Daftar pelanggan beserta status panggilan, pemahaman billing, catatan verifikasi, dan tombol QC</p>
             </div>
         </div>
 
         <div class="table-header-tools no-print">
-            <div class="table-search-box">
+            <form method="GET" action="{{ route('region.reports.index') }}" class="table-search-box">
+                @if($selectedBranch !== '')
+                    <input type="hidden" name="branch_id" value="{{ $selectedBranch }}">
+                @endif
+                @if($selectedAgency !== '')
+                    <input type="hidden" name="agency_id" value="{{ $selectedAgency }}">
+                @endif
+                @if($selectedQc !== '')
+                    <input type="hidden" name="qc_status" value="{{ $selectedQc }}">
+                @endif
+                @if($selectedBilling !== '')
+                    <input type="hidden" name="billing_status" value="{{ $selectedBilling }}">
+                @endif
+                @if($selectedMonth !== '' && $selectedMonth !== 'all')
+                    <input type="hidden" name="month" value="{{ $selectedMonth }}">
+                @endif
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <circle cx="11" cy="11" r="8" />
                     <line x1="21" y1="21" x2="16.65" y2="16.65" />
                 </svg>
-                <input type="text" id="rpTableSearch" placeholder="Cari pelanggan, SID, no HP, agency...">
-            </div>
+                <input type="text" id="rpTableSearch" name="q" value="{{ $searchQuery }}"
+                    placeholder="Cari pelanggan, SID, no HP, agency... (Enter)">
+            </form>
             <span class="badge badge-neutral">{{ number_format($totalData) }} Data</span>
         </div>
     </div>
@@ -336,49 +354,52 @@ $exportUrl = $exportRouteName
                     <th>Status QC</th>
                     <th>Pemahaman Billing</th>
                     <th>Catatan Verifikasi</th>
+                    <th class="text-right no-print">Aksi</th>
                 </tr>
             </thead>
             <tbody>
                 @forelse($reportRows as $idx => $row)
                 @php
                 $rowNum = $isPaginated ? ($rawReports->firstItem() + $idx) : ($idx + 1);
-                $cName = data_get($row, 'nama_pelanggan') ?? data_get($row, 'customer_name') ?? data_get($row, 'name', '-');
-                $cSid = data_get($row, 'service_id') ?? data_get($row, 'sid');
-                $cPhone = data_get($row, 'no_hp_utama') ?? data_get($row, 'no_hp') ?? data_get($row, 'msisdn') ?? data_get($row, 'phone', '');
-                $brName = data_get($row, 'branch.name') ?? data_get($row, 'branch_name', '-');
-                $agName = data_get($row, 'agency.name') ?? data_get($row, 'agency_name', '-');
-                $psDate = data_get($row, 'tanggal_ps') ?? data_get($row, 'ps_date');
+                $cId    = data_get($row, 'id');
+                $cName  = data_get($row, 'nama_pelanggan') ?? data_get($row, 'customer_name') ?? data_get($row, 'name', '-');
+                $cSid   = data_get($row, 'service_id') ?? data_get($row, 'sid');
+                $cPhone = data_get($row, 'no_hp_utama') ?? data_get($row, 'no_hp') ?? data_get($row, 'phone', '');
+                $brName = data_get($row, 'branch_name') ?? data_get($row, 'branch.name', '-');
+                $agName = data_get($row, 'agency_name') ?? data_get($row, 'agency.name', '-');
+                $psDate = data_get($row, 'tanggal_ps');
 
-                $rawQc = strtolower((string) (data_get($row, 'qc_status') ?? data_get($row, 'status_qc') ?? 'belum_qc'));
-                if (str_contains($rawQc, 'complete') || str_contains($rawQc, 'selesai') || $rawQc === 'sudah_qc') {
-                $qcLabel = 'QC Selesai';
-                $qcBadge = 'badge-success';
-                } elseif (str_contains($rawQc, 'progress')) {
-                $qcLabel = 'In Progress';
-                $qcBadge = 'badge-warning';
-                } else {
-                $qcLabel = 'Belum Dihubungi';
-                $qcBadge = 'badge-neutral';
+                $psFormatted = '-';
+                if ($psDate) {
+                    try {
+                        $psFormatted = \Carbon\Carbon::parse($psDate)->locale('id')->translatedFormat('d M Y');
+                    } catch (\Throwable $e) {
+                        $psFormatted = (string) $psDate;
+                    }
                 }
 
-                $rawBill = strtolower((string) (data_get($row, 'billing_status') ?? data_get($row, 'pemahaman_billing') ?? ''));
-                if (str_contains($rawBill, 'paham') && !str_contains($rawBill, 'belum') && !str_contains($rawBill, 'tidak')) {
-                $billLabel = 'Sudah Paham';
-                $billBadge = 'badge-info';
-                } elseif (str_contains($rawBill, 'edukasi') || str_contains($rawBill, 'tidak_paham')) {
-                $billLabel = 'Perlu Diedukasi';
-                $billBadge = 'badge-warning';
-                } else {
-                $billLabel = 'Belum Dikonfirmasi';
-                $billBadge = 'badge-neutral';
-                }
+                $qcLabel      = data_get($row, 'qc_label', 'Belum Dihubungi');
+                $qcBadge      = data_get($row, 'qc_badge', 'badge-neutral');
+                $qcByName     = data_get($row, 'qc_by_name') ?? (data_get($row, 'qc_by') ? data_get($row, 'pic_qc') : null);
+                $qcRoleLabel  = data_get($row, 'qc_role_label');
 
-                $notes = data_get($row, 'qc_notes')
-                ?? data_get($row, 'catatan_qc')
-                ?? data_get($row, 'catatan')
-                ?? data_get($row, 'notes')
-                ?? data_get($row, 'latestQcLog.notes')
-                ?? '—';
+                $billLabel = data_get($row, 'billing_label', 'Belum Dikonfirmasi');
+                $billBadge = data_get($row, 'billing_badge', 'badge-neutral');
+
+                $notes = trim((string) (
+                    data_get($row, 'catatan')
+                    ?? data_get($row, 'qc_notes')
+                    ?? data_get($row, 'catatan_qc')
+                    ?? data_get($row, 'notes')
+                    ?? ''
+                ));
+
+                $hasQcActivity = (bool) data_get($row, 'has_qc_activity', false);
+                $qcBtnLabel    = $hasQcActivity ? 'Edit QC' : 'Input QC';
+                $qcBtnClass    = $hasQcActivity ? 'btn-outline' : 'btn-primary';
+                $qcEditUrl     = ($cId && Route::has('region.customers.qc.edit'))
+                    ? route('region.customers.qc.edit', ['customer' => $cId, 'return_to' => request()->fullUrl()])
+                    : null;
                 @endphp
                 <tr>
                     <td><span class="muted">{{ $rowNum }}</span></td>
@@ -404,14 +425,32 @@ $exportUrl = $exportRouteName
                         <div><strong>{{ $brName }}</strong></div>
                         <small class="muted">{{ $agName }}</small>
                     </td>
-                    <td>{{ $psDate ? \Carbon\Carbon::parse($psDate)->format('d M Y') : '-' }}</td>
-                    <td><span class="badge {{ $qcBadge }}">{{ $qcLabel }}</span></td>
+                    <td>{{ $psFormatted }}</td>
+                    <td>
+                        <div><span class="badge {{ $qcBadge }}">{{ $qcLabel }}</span></div>
+                        @if($qcByName)
+                            <small class="muted">{{ $qcByName }}{{ $qcRoleLabel ? ' • ' . $qcRoleLabel : '' }}</small>
+                        @endif
+                    </td>
                     <td><span class="badge {{ $billBadge }}">{{ $billLabel }}</span></td>
-                    <td class="rg-note-cell">{{ $notes }}</td>
+                    <td class="rg-note-cell">{{ $notes !== '' ? $notes : '—' }}</td>
+                    <td class="text-right no-print" style="white-space: nowrap;">
+                        @if($qcEditUrl)
+                            <a href="{{ $qcEditUrl }}" class="btn btn-sm {{ $qcBtnClass }}">
+                                {{ $qcBtnLabel }}
+                            </a>
+                        @endif
+                    </td>
                 </tr>
                 @empty
                 <tr>
-                    <td colspan="8" class="empty-cell">Belum ada data laporan QC yang sesuai dengan filter yang dipilih.</td>
+                    <td colspan="9" class="empty-cell">
+                        @if($searchQuery !== '')
+                            Tidak ada data laporan QC yang cocok dengan pencarian "<strong>{{ $searchQuery }}</strong>".
+                        @else
+                            Belum ada data laporan QC yang sesuai dengan filter yang dipilih.
+                        @endif
+                    </td>
                 </tr>
                 @endforelse
             </tbody>
@@ -428,18 +467,6 @@ $exportUrl = $exportRouteName
 @push('scripts')
 <script>
     document.addEventListener('DOMContentLoaded', function() {
-        const searchInput = document.getElementById('rpTableSearch');
-        const table = document.getElementById('rpReportTable');
-        if (searchInput && table) {
-            searchInput.addEventListener('input', function() {
-                const q = this.value.toLowerCase().trim();
-                table.querySelectorAll('tbody tr').forEach(function(row) {
-                    if (row.children.length === 1) return;
-                    row.style.display = row.textContent.toLowerCase().includes(q) ? '' : 'none';
-                });
-            });
-        }
-
         document.querySelectorAll('.rp-copy-btn').forEach(function(btn) {
             btn.addEventListener('click', function() {
                 const val = this.dataset.copy || '';

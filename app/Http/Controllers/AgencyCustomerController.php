@@ -2,23 +2,55 @@
 
 namespace App\Http\Controllers;
 
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 class AgencyCustomerController extends Controller
 {
+    private const COMPLETE_SQL = "LOWER(TRIM(COALESCE(qc_records.qc_status, ''))) IN ('complete', 'selesai', 'done', 'sudah_qc', 'sudah qc')";
+
     public function index(Request $request)
     {
         $user = $request->user();
 
-        $search = trim((string) $request->query('search', ''));
-        $status = (string) $request->query('status', 'all');
+        $search = trim((string) $request->query('search', $request->query('q', '')));
+        $status = strtolower((string) $request->query('status', 'all'));
+        if ($status === '') {
+            $status = 'all';
+        }
 
-        $query = DB::table('customers')
-            ->leftJoin('qc_records', 'qc_records.customer_id', '=', 'customers.id');
+        $month = (string) $request->query('month', $request->query('periode', 'all'));
+        if ($month === '') {
+            $month = 'all';
+        }
+        $validMonth = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month) === 1;
 
-        $this->applyCustomerScope($query, $user);
+        $baseQuery = DB::table('customers')
+            ->leftJoin('qc_records', 'qc_records.customer_id', '=', 'customers.id')
+            ->leftJoin('users as qc_users', 'qc_users.id', '=', 'qc_records.qc_by');
+        $this->applyCustomerScope($baseQuery, $user);
+
+        if ($validMonth) {
+            [$year, $monthNum] = explode('-', $month);
+            $baseQuery->whereYear('customers.tanggal_ps', (int) $year)
+                ->whereMonth('customers.tanggal_ps', (int) $monthNum);
+        }
+
+        $counts = [
+            'total'    => (clone $baseQuery)->count(),
+            'sudah_qc' => (clone $baseQuery)
+                ->whereRaw(self::COMPLETE_SQL)
+                ->count(),
+            'belum_qc' => (clone $baseQuery)
+                ->whereRaw('NOT (' . self::COMPLETE_SQL . ')')
+                ->count(),
+            'perlu_edukasi' => (clone $baseQuery)
+                ->whereRaw("LOWER(TRIM(COALESCE(qc_records.pemahaman_billing, ''))) IN ('perlu_diedukasi', 'perlu diedukasi', 'perlu_edukasi', 'perlu edukasi')")
+                ->count(),
+        ];
+
+        $query = clone $baseQuery;
 
         if ($search !== '') {
             $query->where(function ($q) use ($search) {
@@ -26,19 +58,20 @@ class AgencyCustomerController extends Controller
                     ->orWhere('customers.no_hp_utama', 'like', "%{$search}%")
                     ->orWhere('customers.service_id', 'like', "%{$search}%")
                     ->orWhere('customers.order_id', 'like', "%{$search}%")
-                    ->orWhere('customers.nama_sf', 'like', "%{$search}%");
+                    ->orWhere('customers.nama_sf', 'like', "%{$search}%")
+                    ->orWhere('customers.paket', 'like', "%{$search}%")
+                    ->orWhere('customers.city', 'like', "%{$search}%")
+                    ->orWhere('customers.cluster', 'like', "%{$search}%")
+                    ->orWhere('customers.sto', 'like', "%{$search}%");
             });
         }
 
         if ($status === 'belum_qc') {
-            $query->where(function ($q) {
-                $q->whereNull('qc_records.qc_status')
-                    ->orWhereNotIn('qc_records.qc_status', ['Sudah QC', 'sudah_qc', 'complete']);
-            });
-        } elseif ($status === 'sudah_qc') {
-            $query->whereIn('qc_records.qc_status', ['Sudah QC', 'sudah_qc', 'complete']);
-        } elseif ($status === 'perlu_diedukasi') {
-            $query->where('qc_records.pemahaman_billing', 'Perlu Diedukasi');
+            $query->whereRaw('NOT (' . self::COMPLETE_SQL . ')');
+        } elseif (in_array($status, ['sudah_qc', 'complete', 'selesai', 'done'], true)) {
+            $query->whereRaw(self::COMPLETE_SQL);
+        } elseif (in_array($status, ['perlu_diedukasi', 'perlu_edukasi', 'edukasi'], true)) {
+            $query->whereRaw("LOWER(TRIM(COALESCE(qc_records.pemahaman_billing, ''))) IN ('perlu_diedukasi', 'perlu diedukasi', 'perlu_edukasi', 'perlu edukasi')");
         }
 
         $customers = $query
@@ -53,153 +86,67 @@ class AgencyCustomerController extends Controller
                 'customers.tanggal_ps',
                 'customers.kode_sf',
                 'customers.nama_sf',
+                'customers.city',
+                'customers.cluster',
+                'customers.sto',
+                'qc_records.qc_by',
+                'qc_records.pic_qc',
                 'qc_records.qc_status',
                 'qc_records.pemahaman_billing',
                 'qc_records.final_call_status',
-                'qc_records.tanggal_qc'
+                'qc_records.tanggal_qc',
+                'qc_users.name as qc_by_name',
+                'qc_users.role as qc_by_role'
             )
-            ->orderByRaw("CASE WHEN qc_records.qc_status IN ('Sudah QC', 'sudah_qc', 'complete') THEN 1 ELSE 0 END ASC")
+            ->orderByRaw('CASE WHEN ' . self::COMPLETE_SQL . ' THEN 1 ELSE 0 END ASC')
+            ->orderByRaw('CASE WHEN customers.tanggal_ps IS NULL THEN 1 ELSE 0 END ASC')
             ->orderBy('customers.tanggal_ps', 'asc')
             ->paginate(15)
             ->withQueryString();
 
-        return view('agency.customers.index', compact(
-            'customers',
-            'search',
-            'status'
-        ));
-    }
+        $periodsQuery = DB::table('customers');
+        $this->applyCustomerScope($periodsQuery, $user);
 
-    public function editQc(Request $request, int $customer)
-    {
-        $user = $request->user();
+        $periods = $periodsQuery
+            ->whereNotNull('tanggal_ps')
+            ->selectRaw("DISTINCT DATE_FORMAT(tanggal_ps, '%Y-%m') as ym")
+            ->orderByDesc('ym')
+            ->pluck('ym')
+            ->filter(fn ($ym) => is_string($ym) && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $ym) === 1)
+            ->map(fn (string $ym): array => [
+                'value' => $ym,
+                'label' => Carbon::createFromFormat('!Y-m', $ym)
+                    ->startOfMonth()
+                    ->locale('id')
+                    ->translatedFormat('F Y'),
+            ])
+            ->values();
 
-        $customerQuery = DB::table('customers')
-            ->where('customers.id', $customer);
-
-        $this->applyCustomerScope($customerQuery, $user);
-
-        $customerData = $customerQuery->first();
-
-        abort_if(! $customerData, 404);
-
-        $qcRecord = DB::table('qc_records')
-            ->where('customer_id', $customerData->id)
-            ->first();
-
-        return view('agency.customers.qc', [
-            'customer' => $customerData,
-            'qcRecord' => $qcRecord,
+        return view('agency.customers.index', [
+            'customers'      => $customers,
+            'search'         => $search,
+            'status'         => $status,
+            'counts'         => $counts,
+            'periods'        => $periods,
+            'selectedPeriod' => $validMonth ? $month : 'all',
         ]);
-    }
-
-    public function storeQc(Request $request, int $customer)
-    {
-        return $this->updateQc($request, $customer);
-    }
-
-    public function updateQc(Request $request, $customerId)
-    {
-        $user = $request->user();
-
-        $customerQuery = DB::table('customers')
-            ->where('customers.id', $customerId);
-
-        $this->applyCustomerScope($customerQuery, $user);
-
-        $customer = $customerQuery->first();
-
-        abort_if(! $customer, 404);
-
-        $validated = $request->validate([
-            'tanggal_qc'            => ['required', 'date'],
-            'week_qc'               => ['nullable', 'string', 'max:30'],
-            'jam_call'              => ['nullable', 'string', 'max:15'],
-            'qc_status'             => ['required', 'string', 'max:50'],
-            'attempt_call'          => ['nullable', 'string', 'max:50'],
-            'final_call_status'     => ['required', 'string', 'max:80'],
-            'penerima_telepon'      => ['nullable', 'string', 'max:80'],
-            'hubungan_penerima'     => ['nullable', 'string', 'max:120'],
-            'verifikasi_nama'       => ['nullable', 'string', 'max:50'],
-            'verifikasi_alamat'     => ['nullable', 'string', 'max:50'],
-            'verifikasi_paket'      => ['nullable', 'string', 'max:50'],
-            'verifikasi_harga'      => ['nullable', 'string', 'max:50'],
-            'info_biaya_psb'        => ['nullable', 'string', 'max:80'],
-            'info_prorata'          => ['nullable', 'string', 'max:80'],
-            'info_tanggal_tagihan'  => ['nullable', 'string', 'max:80'],
-            'info_kanal_pembayaran' => ['nullable', 'string', 'max:80'],
-            'pemahaman_billing'     => ['required', 'string', 'max:50'],
-            'edukasi_diberikan'     => ['nullable', 'string', 'max:80'],
-            'kendala_layanan'      => ['nullable', 'string', 'max:100'],
-            'hasil_close_call'      => ['required', 'string', 'max:80'],
-            'kepuasan_pelanggan'    => ['nullable', 'string', 'max:50'],
-            'catatan'               => ['nullable', 'string', 'max:500'],
-        ]);
-
-        $now = now();
-        $existing = DB::table('qc_records')->where('customer_id', $customer->id)->first();
-
-        $rawPayload = array_merge($validated, [
-            'customer_id' => $customer->id,
-            'qc_by'       => $user->id,
-            'pic_qc'      => $user->name,
-            'updated_by'  => $user->id,
-            'updated_at'  => $now,
-        ]);
-
-        if (! $existing) {
-            $rawPayload['created_by'] = $user->id;
-            $rawPayload['created_at'] = $now;
-        }
-
-        $allowedColumns = Schema::getColumnListing('qc_records');
-        $filteredPayload = array_intersect_key($rawPayload, array_flip($allowedColumns));
-
-        DB::table('qc_records')->updateOrInsert(
-            ['customer_id' => $customer->id],
-            $filteredPayload
-        );
-
-        return redirect()
-            ->route('agency.customers.index')
-            ->with('success', "Checklist QC untuk {$customer->nama_pelanggan} berhasil disimpan.");
     }
 
     /**
-     * Menyamakan isolasi data pelanggan berdasarkan agency_id dan/atau branch_id aktif.
+     * Mengunci isolasi data pelanggan hanya untuk branch_id AND agency_id aktif.
      */
     private function applyCustomerScope($query, $user): void
     {
-        $hasAgencyCol = Schema::hasColumn('customers', 'agency_id');
-        $hasBranchCol = Schema::hasColumn('customers', 'branch_id');
+        $branchId = $user->branch_id;
+        $agencyId = $user->agency_id;
 
-        $agencyId = $user->agency_id ?? session('agency_id') ?? session('active_agency_id');
-        $branchId = $user->branch_id ?? session('branch_id');
+        abort_if(
+            ! $branchId || ! $agencyId,
+            403,
+            'Akun Anda belum terhubung dengan cabang atau agency aktif.'
+        );
 
-        if ($agencyId && ! $branchId && Schema::hasTable('agencies') && Schema::hasColumn('agencies', 'branch_id')) {
-            $branchId = DB::table('agencies')->where('id', $agencyId)->value('branch_id');
-        }
-
-        if ($branchId && ! $agencyId) {
-            if (Schema::hasTable('agencies') && Schema::hasColumn('agencies', 'branch_id')) {
-                $agencyId = DB::table('agencies')->where('branch_id', $branchId)->value('id');
-            } elseif (Schema::hasTable('branches') && Schema::hasColumn('branches', 'agency_id')) {
-                $agencyId = DB::table('branches')->where('id', $branchId)->value('agency_id');
-            }
-        }
-
-        if ($hasAgencyCol && $hasBranchCol && $agencyId && $branchId) {
-            $query->where(function ($q) use ($agencyId, $branchId) {
-                $q->where('customers.agency_id', $agencyId)
-                    ->orWhere(function ($sub) use ($branchId) {
-                        $sub->whereNull('customers.agency_id')
-                            ->where('customers.branch_id', $branchId);
-                    });
-            });
-        } elseif ($hasAgencyCol && $agencyId) {
-            $query->where('customers.agency_id', $agencyId);
-        } elseif ($hasBranchCol && $branchId) {
-            $query->where('customers.branch_id', $branchId);
-        }
+        $query->where('customers.branch_id', $branchId)
+            ->where('customers.agency_id', $agencyId);
     }
 }

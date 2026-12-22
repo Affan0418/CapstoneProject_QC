@@ -7,79 +7,86 @@
 @php
 use Illuminate\Support\Facades\Route;
 
-$selectedBranch = (string) request('branch_id', $branchId ?? '');
-$selectedStatus = (string) request('status', $status ?? '');
-$selectedMonth = (string) request('month', request('periode', $selectedPeriod ?? 'all'));
+$selectedBranch = (string) ($branchId ?? request('branch_id', ''));
+$selectedStatus = (string) ($status ?? request('status', ''));
+$selectedMonth  = (string) ($selectedPeriod ?? request('month', 'all'));
+$searchQuery    = (string) ($search ?? request('q', request('search', '')));
 
-$branchList = collect($branches ?? []);
+$scopeBranchLabel = $selectedBranchName ?? 'Semua Branch (Sumbagsel)';
+$scopeStatusLabel = $selectedStatusLabel ?? 'Semua Status';
+$scopePeriodLabel = $selectedPeriodLabel ?? 'Semua Periode';
+$heroScopeBadge   = $selectedBranchName
+    ? 'Monitoring Agency (SPV) • ' . $selectedBranchName
+    : 'Monitoring Agency (SPV) • Semua Wilayah (Sumbagsel)';
+$isFilterActive   = (bool) ($hasActiveFilter ?? (
+    $selectedBranch !== ''
+    || $selectedStatus !== ''
+    || $selectedMonth !== 'all'
+    || $searchQuery !== ''
+));
+
+$branchList   = collect($branches ?? []);
 $monthOptions = collect($periods ?? $months ?? []);
-
-if ($monthOptions->isEmpty()) {
-$monthOptions = collect(range(0, 5))->map(function ($i) {
-$dt = \Carbon\Carbon::create(2026, 12, 1)->subMonths($i);
-return [
-'value' => $dt->format('Y-m'),
-'label' => $dt->locale('id')->translatedFormat('F Y'),
-];
-});
-}
 
 $rawAgencies = $agencies ?? $agencyStats ?? $agencyPerformance ?? [];
 $isPaginated = is_object($rawAgencies) && method_exists($rawAgencies, 'items');
-$agencyRows = collect($isPaginated ? $rawAgencies->items() : $rawAgencies);
+$agencyRows  = collect($isPaginated ? $rawAgencies->items() : $rawAgencies);
 
-// Hitung statistik KPI secara otomatis dengan fallback dari data agency
+// Statistik KPI (sinkron dengan controller)
 $totalAgencyCount = (int) ($totalAgencies ?? ($isPaginated ? $rawAgencies->total() : $agencyRows->count()));
 $activeAgencyCount = (int) ($activeAgencies ?? $agencyRows->filter(function ($ag) {
-$st = data_get($ag, 'status');
-if ($st !== null) {
-return in_array(strtolower((string) $st), ['active', 'aktif', '1'], true);
-}
-return (bool) data_get($ag, 'is_active', true);
+    $st = data_get($ag, 'status');
+    if ($st !== null) {
+        return in_array(strtolower((string) $st), ['active', 'aktif', '1'], true);
+    }
+    return (bool) data_get($ag, 'is_active', true);
 })->count());
-$inactiveAgencyCount = max(0, $totalAgencyCount - $activeAgencyCount);
+$inactiveAgencyCount = (int) ($inactiveAgencies ?? max(0, $totalAgencyCount - $activeAgencyCount));
 
-$sumCustomers = (int) $agencyRows->sum(fn ($ag) => (int) (data_get($ag, 'total') ?? data_get($ag, 'total_pelanggan') ?? data_get($ag, 'customers_count', 0)));
-$sumDone = (int) $agencyRows->sum(fn ($ag) => (int) (data_get($ag, 'sudah_qc') ?? data_get($ag, 'qc_selesai') ?? data_get($ag, 'completed_count', 0)));
-$sumEdukasi = (int) ($perluDiedukasi ?? $agencyRows->sum(fn ($ag) => (int) (data_get($ag, 'perlu_edukasi') ?? data_get($ag, 'perlu_diedukasi', 0))));
+$sumCustomers = (int) ($totalCustomers ?? $agencyRows->sum(fn ($ag) => (int) (data_get($ag, 'total') ?? data_get($ag, 'total_pelanggan') ?? data_get($ag, 'customers_count', 0))));
+$sumDone      = (int) ($totalQcDone ?? $agencyRows->sum(fn ($ag) => (int) (data_get($ag, 'sudah_qc') ?? data_get($ag, 'qc_selesai') ?? data_get($ag, 'completed_count', 0))));
+$sumEdukasi   = (int) ($perluDiedukasi ?? $agencyRows->sum(fn ($ag) => (int) (data_get($ag, 'perlu_edukasi') ?? data_get($ag, 'perlu_diedukasi', 0))));
 
 $avgQcPct = isset($avgQcCompletion)
-? (int) round((float) $avgQcCompletion)
-: ($sumCustomers > 0 ? (int) round(($sumDone / $sumCustomers) * 100) : 0);
+    ? (int) round((float) $avgQcCompletion)
+    : ($sumCustomers > 0 ? (int) round(($sumDone / $sumCustomers) * 100) : 0);
 
 $pctEdukasi = $sumCustomers > 0 ? (int) round(($sumEdukasi / $sumCustomers) * 100) : 0;
-$pctAktif = $totalAgencyCount > 0 ? (int) round(($activeAgencyCount / $totalAgencyCount) * 100) : 0;
+$pctAktif   = $totalAgencyCount > 0 ? (int) round(($activeAgencyCount / $totalAgencyCount) * 100) : 0;
 
-// Cari agency dengan persentase penyelesaian tertinggi
+// Prioritaskan Performa Tertinggi dari controller (aman untuk pagination)
 $bestAgencyRow = $agencyRows->sortByDesc(function ($ag) {
-$t = (int) (data_get($ag, 'total') ?? data_get($ag, 'total_pelanggan') ?? data_get($ag, 'customers_count', 0));
-$d = (int) (data_get($ag, 'sudah_qc') ?? data_get($ag, 'qc_selesai') ?? data_get($ag, 'completed_count', 0));
-return $t > 0 ? ($d / $t) : -1;
+    $t = (int) (data_get($ag, 'total') ?? data_get($ag, 'total_pelanggan') ?? data_get($ag, 'customers_count', 0));
+    $d = (int) (data_get($ag, 'sudah_qc') ?? data_get($ag, 'qc_selesai') ?? data_get($ag, 'completed_count', 0));
+    return $t > 0 ? ($d / $t) : -1;
 })->first();
 
-$bestAgencyTotal = (int) (data_get($bestAgencyRow, 'total') ?? data_get($bestAgencyRow, 'total_pelanggan') ?? data_get($bestAgencyRow, 'customers_count', 0));
-$bestAgencyDone = (int) (data_get($bestAgencyRow, 'sudah_qc') ?? data_get($bestAgencyRow, 'qc_selesai') ?? data_get($bestAgencyRow, 'completed_count', 0));
-$bestAgencyPct = $bestAgencyTotal > 0 ? (int) round(($bestAgencyDone / $bestAgencyTotal) * 100) : 0;
-$bestAgencyName = $bestAgencyTotal > 0
-? (data_get($bestAgencyRow, 'name') ?? data_get($bestAgencyRow, 'agency_name') ?? data_get($bestAgencyRow, 'nama_agency', '-'))
-: 'Belum ada data';
+$bestAgencyTotal  = (int) (data_get($bestAgencyRow, 'total') ?? data_get($bestAgencyRow, 'total_pelanggan') ?? data_get($bestAgencyRow, 'customers_count', 0));
+$bestAgencyDone   = (int) (data_get($bestAgencyRow, 'sudah_qc') ?? data_get($bestAgencyRow, 'qc_selesai') ?? data_get($bestAgencyRow, 'completed_count', 0));
+$fallbackBestPct  = $bestAgencyTotal > 0 ? (int) round(($bestAgencyDone / $bestAgencyTotal) * 100) : 0;
+$fallbackBestName = $bestAgencyDone > 0
+    ? (data_get($bestAgencyRow, 'name') ?? data_get($bestAgencyRow, 'agency_name') ?? data_get($bestAgencyRow, 'nama_agency', '-'))
+    : 'Belum ada QC selesai';
+
+$bestAgencyPct  = isset($bestAgencyPct) ? (int) $bestAgencyPct : $fallbackBestPct;
+$bestAgencyName = isset($bestAgencyName) ? (string) $bestAgencyName : $fallbackBestName;
 @endphp
 
-{{-- 1. HERO BANNER (IDENTIK DASHBOARD REGION) --}}
+{{-- 1. HERO BANNER (DINAMIS MENGIKUTI FILTER AKTIF) --}}
 <section class="hero-banner dash-hero-refined">
     <div class="hero-content">
         <div class="hero-badge-row">
             <span class="live-dot"></span>
-            <span>Monitoring Agency (SPV) &bull; Semua Wilayah (Sumbagsel)</span>
+            <span>{{ $heroScopeBadge }}</span>
         </div>
         <h1>Monitoring Kinerja Agency</h1>
-        <p>Pemantauan kapasitas, kontak PIC, dan progres pelaksanaan QC pada seluruh <strong>Agency (SPV)</strong> di wilayah Sumbagsel.</p>
+        <p>Pemantauan kapasitas, kontak PIC, dan progres pelaksanaan QC pada <strong>{{ $selectedBranchName ? 'Agency di ' . $selectedBranchName : 'seluruh Agency (SPV) di wilayah Sumbagsel' }}</strong>.</p>
         <div class="dash-hero-meta">
-            <span>Wilayah: <strong>Region Sumbagsel</strong></span>
+            <span>Wilayah: <strong>{{ $scopeBranchLabel }}</strong></span>
             <span class="dash-meta-dot">&bull;</span>
-            <span>Cakupan: <strong>Seluruh Agency (SPV)</strong></span>
+            <span>Status: <strong>{{ $scopeStatusLabel }}</strong></span>
             <span class="dash-meta-dot">&bull;</span>
-            <span>Role: <strong>Monitoring Region</strong></span>
+            <span>Periode: <strong>{{ $scopePeriodLabel }}</strong></span>
         </div>
     </div>
 
@@ -93,16 +100,20 @@ $bestAgencyName = $bestAgencyTotal > 0
     </div>
 </section>
 
-{{-- 2. FILTER BAR 3 KOLOM (IDENTIK DASHBOARD REGION) --}}
+{{-- 2. FILTER BAR 3 KOLOM --}}
 <section class="card rg-filter-card">
-    <form method="GET" action="{{ url()->current() }}" class="rg-filter-grid">
+    <form method="GET" action="{{ route('region.agencies.index') }}" class="rg-filter-grid">
+        @if($searchQuery !== '')
+            <input type="hidden" name="q" value="{{ $searchQuery }}">
+        @endif
+
         <div class="rg-filter-item">
             <label for="maBranchSelect">Area / Branch</label>
             <select id="maBranchSelect" name="branch_id" class="rg-select" onchange="this.form.submit()">
                 <option value="">Semua Branch (Sumbagsel)</option>
                 @foreach($branchList as $brKey => $br)
                 @php
-                $brId = is_scalar($br) ? (string) $brKey : (string) data_get($br, 'id', $brKey);
+                $brId   = is_scalar($br) ? (string) $brKey : (string) data_get($br, 'id', $brKey);
                 $brName = is_scalar($br) ? (string) $br : (data_get($br, 'name') ?? data_get($br, 'branch_name') ?? data_get($br, 'nama_branch', '-'));
                 @endphp
                 <option value="{{ $brId }}" {{ $selectedBranch === $brId ? 'selected' : '' }}>
@@ -137,13 +148,19 @@ $bestAgencyName = $bestAgencyTotal > 0
             </select>
         </div>
 
-        <a href="{{ url()->current() }}" class="btn btn-outline" style="height: 44px; display: inline-flex; align-items: center; justify-content: center;">
-            Reset Filter
-        </a>
+        @if($isFilterActive)
+            <a href="{{ route('region.agencies.index') }}" class="btn btn-outline" style="height: 44px; display: inline-flex; align-items: center; justify-content: center;">
+                Reset Filter
+            </a>
+        @else
+            <button type="button" class="btn btn-outline" disabled style="height: 44px; display: inline-flex; align-items: center; justify-content: center; opacity: 0.45; cursor: not-allowed;">
+                Reset Filter
+            </button>
+        @endif
     </form>
 </section>
 
-{{-- 3. 4 KARTU KPI (UKURAN & SPARKLINE 100% IDENTIK) --}}
+{{-- 3. 4 KARTU KPI --}}
 <section class="kpi-grid">
     <article class="card kpi-card interactive-card kpi-card--clickable tone-red">
         <div class="kpi-card-link">
@@ -257,14 +274,24 @@ $bestAgencyName = $bestAgencyTotal > 0
         </div>
 
         <div class="table-header-tools">
-            <div class="table-search-box">
+            <form method="GET" action="{{ route('region.agencies.index') }}" class="table-search-box">
+                @if($selectedBranch !== '')
+                    <input type="hidden" name="branch_id" value="{{ $selectedBranch }}">
+                @endif
+                @if($selectedStatus !== '')
+                    <input type="hidden" name="status" value="{{ $selectedStatus }}">
+                @endif
+                @if($selectedMonth !== '' && $selectedMonth !== 'all')
+                    <input type="hidden" name="month" value="{{ $selectedMonth }}">
+                @endif
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <circle cx="11" cy="11" r="8" />
                     <line x1="21" y1="21" x2="16.65" y2="16.65" />
                 </svg>
-                <input type="text" id="maAgencySearch" placeholder="Cari agency, PIC, atau branch...">
-            </div>
-            <span class="badge badge-neutral">{{ $totalAgencyCount }} Agency</span>
+                <input type="text" id="maAgencySearch" name="q" value="{{ $searchQuery }}"
+                    placeholder="Cari agency, PIC, atau branch... (Enter)">
+            </form>
+            <span class="badge badge-neutral">{{ number_format($totalAgencyCount) }} Agency</span>
         </div>
     </div>
 
@@ -286,26 +313,32 @@ $bestAgencyName = $bestAgencyTotal > 0
             <tbody>
                 @forelse($agencyRows as $idx => $ag)
                 @php
-                $agId = data_get($ag, 'id');
-                $agName = data_get($ag, 'name') ?? data_get($ag, 'agency_name') ?? data_get($ag, 'nama_agency', '-');
-                $agCode = data_get($ag, 'code') ?? data_get($ag, 'kode_agency');
-                $picName = data_get($ag, 'pic_name') ?? data_get($ag, 'nama_pic') ?? data_get($ag, 'contact_person') ?? data_get($ag, 'user.name');
+                $agId     = data_get($ag, 'id');
+                $agName   = data_get($ag, 'name') ?? data_get($ag, 'agency_name') ?? data_get($ag, 'nama_agency', '-');
+                $agCode   = data_get($ag, 'code') ?? data_get($ag, 'kode_agency');
+                $picName  = data_get($ag, 'pic_name') ?? data_get($ag, 'nama_pic') ?? data_get($ag, 'contact_person') ?? data_get($ag, 'user.name');
                 $picPhone = data_get($ag, 'pic_phone') ?? data_get($ag, 'no_hp_pic') ?? data_get($ag, 'phone') ?? data_get($ag, 'no_hp') ?? data_get($ag, 'user.phone');
-                $brName = data_get($ag, 'branch.name') ?? data_get($ag, 'branch_name') ?? data_get($ag, 'nama_branch', '-');
+                $brName   = data_get($ag, 'branch.name') ?? data_get($ag, 'branch_name') ?? data_get($ag, 'nama_branch', '-');
 
                 $rawStatus = data_get($ag, 'status');
-                $isActive = $rawStatus !== null
-                ? in_array(strtolower((string) $rawStatus), ['active', 'aktif', '1'], true)
-                : (bool) data_get($ag, 'is_active', true);
+                $isActive  = $rawStatus !== null
+                    ? in_array(strtolower((string) $rawStatus), ['active', 'aktif', '1'], true)
+                    : (bool) data_get($ag, 'is_active', true);
 
-                $agTotal = (int) (data_get($ag, 'total') ?? data_get($ag, 'total_pelanggan') ?? data_get($ag, 'customers_count', 0));
-                $agDone = (int) (data_get($ag, 'sudah_qc') ?? data_get($ag, 'qc_selesai') ?? data_get($ag, 'completed_count', 0));
-                $agPaham = (int) (data_get($ag, 'paham_billing') ?? data_get($ag, 'paham', 0));
+                $agTotal   = (int) (data_get($ag, 'total') ?? data_get($ag, 'total_pelanggan') ?? data_get($ag, 'customers_count', 0));
+                $agDone    = (int) (data_get($ag, 'sudah_qc') ?? data_get($ag, 'qc_selesai') ?? data_get($ag, 'completed_count', 0));
+                $agPaham   = (int) (data_get($ag, 'paham_billing') ?? data_get($ag, 'paham', 0));
                 $agEdukasi = (int) (data_get($ag, 'perlu_edukasi') ?? data_get($ag, 'perlu_diedukasi', 0));
-                $agPct = $agTotal > 0 ? (int) round(($agDone / $agTotal) * 100) : 0;
+                $agPct     = $agTotal > 0 ? (int) round(($agDone / $agTotal) * 100) : 0;
 
                 $rankNum = $isPaginated ? ($rawAgencies->firstItem() + $idx) : ($idx + 1);
                 $rankCls = $rankNum === 1 ? 'rank-1' : ($rankNum === 2 ? 'rank-2' : ($rankNum === 3 ? 'rank-3' : 'rank-default'));
+
+                $monitorParams = array_filter([
+                    'branch_id' => $selectedBranch !== '' ? $selectedBranch : data_get($ag, 'branch_id'),
+                    'agency_id' => $agId,
+                    'month'     => $selectedMonth !== 'all' ? $selectedMonth : null,
+                ], fn ($v) => $v !== null && $v !== '');
                 @endphp
                 <tr>
                     <td><span class="rank-badge {{ $rankCls }}">{{ $rankNum }}</span></td>
@@ -351,13 +384,19 @@ $bestAgencyName = $bestAgencyTotal > 0
                         @if($agId && Route::has('region.agencies.show'))
                         <a href="{{ route('region.agencies.show', $agId) }}" class="btn btn-sm btn-outline">Detail &rsaquo;</a>
                         @elseif($agId && Route::has('region.dashboard'))
-                        <a href="{{ route('region.dashboard', ['agency_id' => $agId, 'month' => $selectedMonth]) }}" class="btn btn-sm btn-outline">Monitoring &rsaquo;</a>
+                        <a href="{{ route('region.dashboard', $monitorParams) }}" class="btn btn-sm btn-outline">Monitoring &rsaquo;</a>
                         @endif
                     </td>
                 </tr>
                 @empty
                 <tr>
-                    <td colspan="9" class="empty-cell">Belum ada data Agency (SPV) yang sesuai dengan filter yang dipilih.</td>
+                    <td colspan="9" class="empty-cell">
+                        @if($searchQuery !== '')
+                            Tidak ada data Agency (SPV) yang cocok dengan pencarian "<strong>{{ $searchQuery }}</strong>".
+                        @else
+                            Belum ada data Agency (SPV) yang sesuai dengan filter yang dipilih.
+                        @endif
+                    </td>
                 </tr>
                 @endforelse
             </tbody>
@@ -374,18 +413,6 @@ $bestAgencyName = $bestAgencyTotal > 0
 @push('scripts')
 <script>
     document.addEventListener('DOMContentLoaded', function() {
-        const searchInput = document.getElementById('maAgencySearch');
-        const table = document.getElementById('maAgencyTable');
-        if (searchInput && table) {
-            searchInput.addEventListener('input', function() {
-                const q = this.value.toLowerCase().trim();
-                table.querySelectorAll('tbody tr').forEach(function(row) {
-                    if (row.children.length === 1) return;
-                    row.style.display = row.textContent.toLowerCase().includes(q) ? '' : 'none';
-                });
-            });
-        }
-
         document.querySelectorAll('.ma-copy-btn').forEach(function(btn) {
             btn.addEventListener('click', function() {
                 const val = this.dataset.copy || '';
